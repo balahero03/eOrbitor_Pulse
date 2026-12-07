@@ -9,6 +9,9 @@ import LiveSearchDropdown, { highlightMatch } from '@/components/LiveSearchDropd
 import PageContainer from '@/components/PageContainer';
 import { buttonClasses } from '@/components/Button';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { readFilterCookie, saveFilterCookie } from '@/lib/filterCookies';
+
+const CLOSED_LEADS_COOKIE = 'eorbitor_closed_leads_filters';
 
 const TABS = [
   { key: '', label: 'All Closed' },
@@ -51,6 +54,21 @@ export default function ClosedLeadsPage() {
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState<any>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    const saved = readFilterCookie(CLOSED_LEADS_COOKIE, { tab: '', search: '', from: '', to: '' });
+    setTab(saved.tab);
+    setSearch(saved.search);
+    setFrom(saved.from);
+    setTo(saved.to);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveFilterCookie(CLOSED_LEADS_COOKIE, { tab, search, from, to });
+  }, [tab, search, from, to, hydrated]);
 
   const fetchClosedLeadSuggestions = useCallback(async (query: string): Promise<any[]> => {
     const token = localStorage.getItem('token');
@@ -80,9 +98,15 @@ export default function ClosedLeadsPage() {
     );
   };
 
-  useEffect(() => { setPage(1); }, [tab, search, from, to]);
+  useEffect(() => {
+    if (!hydrated) return;
+    setPage(1);
+  }, [tab, search, from, to, hydrated]);
 
-  useEffect(() => { fetchLeads(); }, [tab, search, from, to, page]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchLeads();
+  }, [tab, search, from, to, page, hydrated]);
 
   const fetchLeads = async () => {
     setRefreshing(true);
@@ -299,7 +323,9 @@ export default function ClosedLeadsPage() {
                     <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
                       <div>
                         <span className="text-xs text-gray-400">Value: </span>
-                        <span className="font-bold text-gray-900">{lead.quoteValue ? fmt(Number(lead.quoteValue)) : '—'}</span>
+                        <span className="font-bold text-gray-900">
+                          {lead.quoteValue !== null && lead.quoteValue !== undefined ? fmt(Number(lead.quoteValue)) : '—'}
+                        </span>
                       </div>
                       <div className="text-gray-500 text-[11px]">
                         Closed {lead.closedAt ? fmtDate(lead.closedAt) : fmtDate(lead.updatedAt)}
@@ -354,7 +380,7 @@ export default function ClosedLeadsPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5 text-right font-semibold text-gray-800">
-                          {lead.quoteValue ? fmt(Number(lead.quoteValue)) : <span className="text-gray-400 font-normal">—</span>}
+                          {lead.quoteValue !== null && lead.quoteValue !== undefined ? fmt(Number(lead.quoteValue)) : <span className="text-gray-400 font-normal">—</span>}
                         </td>
                         <td className="px-4 py-3.5 text-gray-600">
                           {lead.assignedTo ? `${lead.assignedTo.firstName} ${lead.assignedTo.lastName}` : '—'}

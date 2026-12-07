@@ -5,6 +5,7 @@ import { ValidationError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
 import { parsePagination, paginationMeta } from '@/lib/pagination';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
+import { resolveQuoteValuesForLeads } from '@/lib/leadQuoteValue';
 
 // The only outcomes this screen is about. `outcome` used to be dropped into
 // `status: { in: [outcome] }` verbatim, which had two consequences: an
@@ -74,7 +75,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   }
 
 
-  const [leads, total, stats] = await Promise.all([
+  const [leads, total, allClosedForStats] = await Promise.all([
     prisma.lead.findMany({
       where,
       skip,
@@ -91,28 +92,37 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     }),
     prisma.lead.count({ where }),
     // Summary stats for all closed leads (ignoring current filter)
-    prisma.lead.groupBy({
-      by: ['status'],
+    prisma.lead.findMany({
       where: {
         deletedAt: null,
         status: { in: ['WON', 'LOST', 'DROPPED', 'ORDER'] },
         ...(where.assignedToId ? { assignedToId: where.assignedToId } : {}),
       },
-      _count: { id: true },
-      _sum: { quoteValue: true },
+      select: { id: true, status: true, quoteValue: true },
     }),
   ]);
 
+  const allLeadIds = Array.from(new Set([
+    ...leads.map((l) => l.id),
+    ...allClosedForStats.map((l) => l.id),
+  ]));
+  const quoteValueMap = await resolveQuoteValuesForLeads(allLeadIds);
+
+  const enrichedLeads = leads.map((lead) => ({
+    ...lead,
+    quoteValue: quoteValueMap.get(lead.id) ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
+  }));
+
   const statsMap: Record<string, { count: number; value: number }> = {};
-  for (const s of stats) {
-    statsMap[s.status] = {
-      count: s._count.id,
-      value: Number(s._sum.quoteValue || 0),
-    };
+  for (const s of allClosedForStats) {
+    const val = quoteValueMap.get(s.id) ?? (s.quoteValue !== null && s.quoteValue !== undefined ? Number(s.quoteValue) : 0);
+    const bucket = statsMap[s.status] ?? (statsMap[s.status] = { count: 0, value: 0 });
+    bucket.count += 1;
+    bucket.value += val;
   }
 
   return NextResponse.json({
-    leads,
+    leads: enrichedLeads,
     pagination: paginationMeta(page, limit, total),
     stats: {
       won: statsMap['WON'] || { count: 0, value: 0 },
