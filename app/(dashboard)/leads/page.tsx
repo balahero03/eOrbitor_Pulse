@@ -12,6 +12,9 @@ import PageContainer from '@/components/PageContainer';
 import { buttonClasses } from '@/components/Button';
 import { InlineLoader } from '@/components/BrandedLoader';
 import SearchableSelect from '@/components/SearchableSelect';
+import { readFilterCookie, saveFilterCookie } from '@/lib/filterCookies';
+
+const LEADS_FILTER_COOKIE = 'eorbitor_leads_filters';
 
 interface Lead {
   id: string;
@@ -182,8 +185,21 @@ export default function LeadsPage() {
 
   const [filters, setFilters] = useState({ ...EMPTY_FILTERS });
   const [applied, setApplied] = useState({ ...EMPTY_FILTERS });
+  const [hydrated, setHydrated] = useState(false);
 
   const activeFilterCount = Object.values(applied).filter(Boolean).length;
+
+  useEffect(() => {
+    const saved = readFilterCookie(LEADS_FILTER_COOKIE, EMPTY_FILTERS);
+    setFilters(saved);
+    setApplied(saved);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveFilterCookie(LEADS_FILTER_COOKIE, applied);
+  }, [applied, hydrated]);
 
   // Fetch the logged-in user's profile so we can gate role-sensitive actions
   useEffect(() => {
@@ -202,7 +218,10 @@ export default function LeadsPage() {
       .then(d => setUsers(d.users || []));
   }, []);
 
-  useEffect(() => { fetchLeads(); }, [page, applied]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchLeads();
+  }, [page, applied, hydrated]);
 
   const fetchLeads = async () => {
     setRefreshing(true);
@@ -662,7 +681,7 @@ export default function LeadsPage() {
 
                   <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
                     <div>
-                      {lead.quoteValue ? (
+                      {lead.quoteValue !== null && lead.quoteValue !== undefined ? (
                         <span className="font-bold text-gray-900 text-sm">₹{Number(lead.quoteValue).toLocaleString('en-IN')}</span>
                       ) : (
                         <span className="text-gray-400">No quote value</span>
@@ -750,7 +769,7 @@ export default function LeadsPage() {
                         {lead.source ? lead.source.charAt(0) + lead.source.slice(1).toLowerCase() : '—'}
                       </td>
                       <td className="px-4 py-3 text-gray-700">
-                        {lead.quoteValue ? `₹${Number(lead.quoteValue).toLocaleString('en-IN')}` : '—'}
+                        {lead.quoteValue !== null && lead.quoteValue !== undefined ? `₹${Number(lead.quoteValue).toLocaleString('en-IN')}` : '—'}
                       </td>
                       <td className="px-4 py-3 text-gray-500 text-xs">
                         {lead.rfqDate ? new Date(lead.rfqDate).toLocaleDateString('en-IN') : '—'}
