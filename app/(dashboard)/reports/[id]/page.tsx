@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useRequireRole } from '@/lib/hooks/useRequireRole';
 import { ReportIcon } from '@/components/icons';
 import { useToast } from '@/components/Toast';
-import { generatePersonalReportExcel } from '@/lib/excel-export';
+import { generatePersonalReportExcel, generateTeamReportExcel } from '@/lib/excel-export';
 import {
   LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
@@ -45,6 +45,33 @@ interface PersonalReport {
       stages: { stage: string; dealCount: number; totalValue: number; weightedValue: number }[];
       totalDeals: number; totalValue: number; weightedForecast: number;
     };
+    leadDetails?: {
+      summary: {
+        totalCreated: number;
+        successCount: number;
+        failureCount: number;
+        activeCount: number;
+        totalValue: number;
+        successValue: number;
+        failureValue: number;
+        activeValue: number;
+        winRate: number;
+      };
+      items: {
+        id: string;
+        leadNumber: string;
+        name: string;
+        company: string;
+        ownerId: string;
+        ownerName: string;
+        source: string;
+        status: string;
+        outcome: 'SUCCESS' | 'FAILURE' | 'ACTIVE';
+        value: number;
+        createdAt: string;
+        closedAt: string | null;
+      }[];
+    };
   };
   topDeals: { id: string; dealName: string; value: number; closedDate: string; status: string }[];
 }
@@ -56,9 +83,18 @@ interface TeamReport {
   period: Period;
   teamSize: number;
   metrics: {
-    members: { rank: number; userId: string; name: string; role: string; leads: number; converted: number; revenue: number; avgDealValue: number; winRate: number; activities: number }[];
-    totals: { totalLeads: number; totalConverted: number; totalRevenue: number; totalActivities: number };
+    members: {
+      rank: number; userId: string; name: string; role: string;
+      leads: number; converted: number; failed?: number; active?: number;
+      totalLeadValue?: number; revenue: number; avgDealValue: number;
+      winRate: number; activities: number;
+    }[];
+    totals: {
+      totalLeads: number; totalConverted: number; totalFailed?: number;
+      totalActive?: number; totalLeadValue?: number; totalRevenue: number; totalActivities: number;
+    };
     average: { revenue: number; leads: number; winRate: number };
+    leadDetails?: PersonalReport['metrics']['leadDetails'];
   };
 }
 
@@ -252,6 +288,132 @@ function DailyActivitySection({ da }: { da: NonNullable<PersonalReport['metrics'
   );
 }
 
+type LeadDetailsData = NonNullable<PersonalReport['metrics']['leadDetails']>;
+
+const OUTCOME_BADGE: Record<'SUCCESS' | 'FAILURE' | 'ACTIVE', string> = {
+  SUCCESS: 'bg-green-100 text-green-700 border-green-200',
+  FAILURE: 'bg-red-100 text-red-700 border-red-200',
+  ACTIVE: 'bg-blue-100 text-blue-700 border-blue-200',
+};
+
+function LeadsBreakdownSection({ leadDetails, showOwner = false }: { leadDetails: LeadDetailsData; showOwner?: boolean }) {
+  const [outcomeFilter, setOutcomeFilter] = useState<'ALL' | 'SUCCESS' | 'FAILURE' | 'ACTIVE'>('ALL');
+  const [query, setQuery] = useState('');
+
+  const { summary, items } = leadDetails;
+  const filtered = items.filter((item) => {
+    if (outcomeFilter !== 'ALL' && item.outcome !== outcomeFilter) return false;
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.company.toLowerCase().includes(q) ||
+        item.leadNumber.toLowerCase().includes(q) ||
+        item.ownerName.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  return (
+    <SectionCard title="Leads Summary & Breakdown">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+        <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+          <p className="text-[11px] font-semibold text-gray-500 uppercase">Created</p>
+          <p className="text-lg font-bold text-gray-900 mt-0.5">{summary.totalCreated}</p>
+          <p className="text-xs text-gray-500">{inrShort(summary.totalValue)} total</p>
+        </div>
+        <div className="bg-green-50 border border-green-200 rounded-lg p-3">
+          <p className="text-[11px] font-semibold text-green-700 uppercase">Success (Won)</p>
+          <p className="text-lg font-bold text-green-700 mt-0.5">{summary.successCount}</p>
+          <p className="text-xs text-green-600">{inrShort(summary.successValue)}</p>
+        </div>
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+          <p className="text-[11px] font-semibold text-red-700 uppercase">Failure (Lost/Dropped)</p>
+          <p className="text-lg font-bold text-red-700 mt-0.5">{summary.failureCount}</p>
+          <p className="text-xs text-red-600">{inrShort(summary.failureValue)}</p>
+        </div>
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+          <p className="text-[11px] font-semibold text-blue-700 uppercase">Active</p>
+          <p className="text-lg font-bold text-blue-700 mt-0.5">{summary.activeCount}</p>
+          <p className="text-xs text-blue-600">{inrShort(summary.activeValue)}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 print:hidden">
+        <div className="flex gap-1.5 flex-wrap">
+          {([
+            { key: 'ALL', label: `All (${items.length})` },
+            { key: 'SUCCESS', label: `Success (${summary.successCount})` },
+            { key: 'FAILURE', label: `Failure (${summary.failureCount})` },
+            { key: 'ACTIVE', label: `Active (${summary.activeCount})` },
+          ] as const).map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setOutcomeFilter(tab.key)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                outcomeFilter === tab.key
+                  ? 'bg-gray-900 text-white border-gray-900'
+                  : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Filter leads…"
+          className="border border-gray-200 rounded-lg px-3 py-1.5 text-xs w-48 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <p className="text-sm text-gray-400 py-6 text-center">No leads match this filter</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100">
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Lead #</th>
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Opportunity</th>
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Company</th>
+                {showOwner && <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Owner</th>}
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Status</th>
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Outcome</th>
+                <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Quote Value</th>
+                <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((lead) => (
+                <tr key={lead.id} className="border-b border-gray-50 hover:bg-gray-50">
+                  <td className="py-2.5 px-3 font-mono text-xs text-gray-500">{lead.leadNumber}</td>
+                  <td className="py-2.5 px-3 font-medium text-blue-700">
+                    <a href={`/leads/${lead.id}`} className="hover:underline">{lead.name}</a>
+                  </td>
+                  <td className="py-2.5 px-3 text-gray-600">{lead.company}</td>
+                  {showOwner && <td className="py-2.5 px-3 text-gray-600 text-xs">{lead.ownerName}</td>}
+                  <td className="py-2.5 px-3 text-xs text-gray-600">{lead.status.replace('_', ' ')}</td>
+                  <td className="py-2.5 px-3">
+                    <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full border font-semibold ${OUTCOME_BADGE[lead.outcome]}`}>
+                      {lead.outcome}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold text-gray-800">{inr(lead.value)}</td>
+                  <td className="py-2.5 px-3 text-xs text-gray-500">{lead.createdAt}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
 function PersonalView({ report }: { report: PersonalReport }) {
   const { metrics, topDeals } = report;
 
@@ -269,17 +431,41 @@ function PersonalView({ report }: { report: PersonalReport }) {
   const hasPipelineData = metrics.pipeline && metrics.pipeline.totalDeals > 0;
   const hasFollowupData = metrics.followUpPunctuality && metrics.followUpPunctuality.completed > 0;
 
+  const ldSum = metrics.leadDetails?.summary;
+
   return (
     <div className="space-y-3 sm:space-y-6">
       {/* 1. Essential Executive KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <MetricCard label="Total Leads" value={metrics.leads.total} sub={`${metrics.leads.converted} converted`} />
-        <MetricCard label="Win Rate" value={`${metrics.conversion.winRate}%`} sub={`Conversion: ${metrics.conversion.conversionRate}%`} accent="text-blue-600" />
-        <MetricCard label="Total Revenue" value={inrShort(metrics.revenue.total)} sub={`Pipeline: ${inrShort(metrics.revenue.pipeline)}`} accent="text-green-600" />
-        <MetricCard label="Avg Deal Value" value={inrShort(metrics.revenue.average)} sub={`${topDeals.length} deals won`} />
+        <MetricCard
+          label="Leads Created"
+          value={ldSum?.totalCreated ?? metrics.leads.total}
+          sub={`${ldSum?.activeCount ?? 0} active`}
+        />
+        <MetricCard
+          label="Success (Won)"
+          value={ldSum?.successCount ?? metrics.leads.converted}
+          sub={`Win rate: ${ldSum?.winRate ?? metrics.conversion.winRate}%`}
+          accent="text-green-600"
+        />
+        <MetricCard
+          label="Failure (Lost / Dropped)"
+          value={ldSum?.failureCount ?? 0}
+          sub={ldSum ? inrShort(ldSum.failureValue) : '—'}
+          accent="text-red-600"
+        />
+        <MetricCard
+          label="Total Lead Value"
+          value={inrShort(ldSum?.totalValue ?? metrics.revenue.total)}
+          sub={`Won: ${inrShort(ldSum?.successValue ?? metrics.revenue.total)}`}
+          accent="text-blue-600"
+        />
       </div>
 
-      {/* 2. Attendance & Daily Activity Timeline (Essential) */}
+      {/* 2. Per-Lead Breakdown (Created, Success, Failure, Value) */}
+      {metrics.leadDetails && <LeadsBreakdownSection leadDetails={metrics.leadDetails} />}
+
+      {/* 3. Attendance & Daily Activity Timeline */}
       {metrics.dailyActivity && <DailyActivitySection da={metrics.dailyActivity} />}
 
       {/* 3. Lead & Conversion Breakdown */}
@@ -535,14 +721,26 @@ function TeamView({ report }: { report: TeamReport }) {
     revenue: m.revenue,
   }));
 
+  const ldSum = metrics.leadDetails?.summary;
+
   return (
-    <>
+    <div className="space-y-5">
       {/* Summary cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4 sm:mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <MetricCard label="Team Size" value={report.teamSize} sub="Active members" />
-        <MetricCard label="Total Revenue" value={inrShort(metrics.totals.totalRevenue)} sub={`Avg: ${inrShort(metrics.average.revenue)}`} accent="text-green-600" />
-        <MetricCard label="Total Leads" value={metrics.totals.totalLeads} sub={`${metrics.totals.totalConverted} converted`} />
-        <MetricCard label="Avg Win Rate" value={`${metrics.average.winRate}%`} sub="Across all members" accent="text-blue-600" />
+        <MetricCard label="Leads Created" value={ldSum?.totalCreated ?? metrics.totals.totalLeads} sub={`${ldSum?.activeCount ?? metrics.totals.totalActive ?? 0} active`} />
+        <MetricCard
+          label="Success / Failure"
+          value={`${ldSum?.successCount ?? metrics.totals.totalConverted} / ${ldSum?.failureCount ?? metrics.totals.totalFailed ?? 0}`}
+          sub={`Avg win rate: ${metrics.average.winRate}%`}
+          accent="text-blue-600"
+        />
+        <MetricCard
+          label="Total Lead Value"
+          value={inrShort(ldSum?.totalValue ?? metrics.totals.totalLeadValue ?? metrics.totals.totalRevenue)}
+          sub={`Won: ${inrShort(metrics.totals.totalRevenue)}`}
+          accent="text-green-600"
+        />
       </div>
 
       {/* Revenue bar chart */}
@@ -573,17 +771,16 @@ function TeamView({ report }: { report: TeamReport }) {
                 <tr className="border-b border-gray-100">
                   <th className="text-center py-2 px-3 text-xs font-semibold text-gray-500 w-10">Rank</th>
                   <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Name</th>
-                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Revenue</th>
                   <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Leads</th>
-                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Won</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Success</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Failure</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Lead Value</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Won Revenue</th>
                   <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Win Rate</th>
-                  <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Logged Hours</th>
                 </tr>
               </thead>
               <tbody>
-                {metrics.members.map((m: any) => {
-                  const da = m.dailyActivity;
-                  return (
+                {metrics.members.map((m: any) => (
                     <tr key={m.userId} className="border-b border-gray-50 hover:bg-gray-50">
                       <td className="py-3 px-3 text-center">
                         <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${m.rank === 1 ? 'bg-yellow-100 text-yellow-700' :
@@ -598,9 +795,11 @@ function TeamView({ report }: { report: TeamReport }) {
                         <p className="font-semibold text-gray-800">{m.name}</p>
                         <p className="text-xs text-gray-400">{m.role}</p>
                       </td>
+                      <td className="py-3 px-3 text-right font-medium text-gray-800">{m.leads}</td>
+                      <td className="py-3 px-3 text-right font-medium text-green-700">{m.converted}</td>
+                      <td className="py-3 px-3 text-right font-medium text-red-600">{m.failed ?? 0}</td>
+                      <td className="py-3 px-3 text-right font-medium text-gray-700">{inr(m.totalLeadValue ?? m.revenue)}</td>
                       <td className="py-3 px-3 text-right font-semibold text-green-700">{inr(m.revenue)}</td>
-                      <td className="py-3 px-3 text-right text-gray-600">{m.leads}</td>
-                      <td className="py-3 px-3 text-right text-gray-600">{m.converted}</td>
                       <td className="py-3 px-3 text-right">
                         <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${m.winRate >= 70 ? 'bg-green-100 text-green-700' :
                             m.winRate >= 40 ? 'bg-yellow-100 text-yellow-700' :
@@ -609,26 +808,27 @@ function TeamView({ report }: { report: TeamReport }) {
                           {m.winRate.toFixed(1)}%
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-right text-gray-600">{da ? `${da.totalLoggedHours}h` : '—'}</td>
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
               <tfoot>
                 <tr className="bg-gray-50 font-semibold text-gray-700">
                   <td className="py-3 px-3" colSpan={2}>Team Total</td>
-                  <td className="py-3 px-3 text-right text-green-700">{inr(metrics.totals.totalRevenue)}</td>
                   <td className="py-3 px-3 text-right">{metrics.totals.totalLeads}</td>
-                  <td className="py-3 px-3 text-right">{metrics.totals.totalConverted}</td>
+                  <td className="py-3 px-3 text-right text-green-700">{metrics.totals.totalConverted}</td>
+                  <td className="py-3 px-3 text-right text-red-600">{metrics.totals.totalFailed ?? 0}</td>
+                  <td className="py-3 px-3 text-right">{inr(metrics.totals.totalLeadValue ?? metrics.totals.totalRevenue)}</td>
+                  <td className="py-3 px-3 text-right text-green-700">{inr(metrics.totals.totalRevenue)}</td>
                   <td className="py-3 px-3 text-right">{metrics.average.winRate.toFixed(1)}%</td>
-                  <td className="py-3 px-3 text-right">—</td>
                 </tr>
               </tfoot>
             </table>
           </div>
         )}
       </SectionCard>
-    </>
+
+      {metrics.leadDetails && <LeadsBreakdownSection leadDetails={metrics.leadDetails} showOwner />}
+    </div>
   );
 }
 
@@ -773,29 +973,26 @@ async function exportPersonalExcel(report: PersonalReport, onError: (message: st
   }
 }
 
-function exportTeamCSV(report: TeamReport) {
-  const { metrics, period, manager } = report;
-  const rows: string[][] = [
-    ['Team Performance Report'],
-    ['Manager', manager.name, 'Role', manager.role],
-    ['Period', `${period.startDate} to ${period.endDate}`, 'Days', String(period.days)],
-    [],
-    ['--- TEAM TOTALS ---'],
-    ['Team Size', String(report.teamSize)],
-    ['Total Revenue (INR)', String(metrics.totals.totalRevenue)],
-    ['Total Leads', String(metrics.totals.totalLeads)],
-    ['Total Converted', String(metrics.totals.totalConverted)],
-    ['Avg Win Rate (%)', String(metrics.average.winRate)],
-    [],
-    ['--- TEAM LEADERBOARD ---'],
-    ['Rank', 'Name', 'Role', 'Revenue (INR)', 'Leads', 'Won', 'Win Rate (%)', 'Avg Deal (INR)', 'Activities'],
-    ...metrics.members.map(m => [
-      String(m.rank), m.name, m.role,
-      String(m.revenue), String(m.leads), String(m.converted),
-      String(m.winRate.toFixed(1)), String(m.avgDealValue), String(m.activities),
-    ]),
-  ];
-  downloadCSV(`team-report-${period.startDate}.csv`, rows);
+async function exportTeamExcel(report: TeamReport, onError: (message: string) => void) {
+  try {
+    const buffer = await generateTeamReportExcel({
+      manager: report.manager,
+      period: report.period,
+      teamSize: report.teamSize,
+      metrics: report.metrics,
+    });
+    const uint8Array = new Uint8Array(buffer);
+    const blob = new Blob([uint8Array], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `team-report-${report.manager.name.replace(/\s+/g, '-')}-${report.period.startDate}.xlsx`;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    console.error('Export failed:', error);
+    onError('Failed to export report. Please try again.');
+  }
 }
 
 function exportPipelineCSV(report: PipelineReport) {
@@ -911,7 +1108,7 @@ export default function ReportViewPage() {
             <button
               onClick={() => {
                 if (report.reportType === 'PERSONAL') exportPersonalExcel(report as PersonalReport, toast.error);
-                else if (report.reportType === 'TEAM') exportTeamCSV(report as TeamReport);
+                else if (report.reportType === 'TEAM') exportTeamExcel(report as TeamReport, toast.error);
                 else exportPipelineCSV(report as PipelineReport);
               }}
               className="px-3 py-2 text-sm bg-green-600 hover:bg-green-700 text-white rounded-lg font-semibold transition-colors shadow-sm"

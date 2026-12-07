@@ -49,7 +49,7 @@ export const GET = withAuth(async (req: NextRequest, authUser: AuthUser) => {
 
   const dateRange: DateRange = { startDate, endDate };
 
-  const [leads, revenue, conversion, activities, salesCycle, performance, topDeals, dailyActivity, comparison, followUpPunctuality, lossAnalysis, pipeline] = await Promise.all([
+  const [leads, revenue, conversion, activities, salesCycle, performance, topDeals, dailyActivity, comparison, followUpPunctuality, lossAnalysis, pipeline, leadDetails] = await Promise.all([
     reportCalculator.getLeadMetrics(userId, dateRange),
     reportCalculator.getRevenueMetrics(userId, dateRange),
     reportCalculator.getConversionMetrics(userId, dateRange),
@@ -62,6 +62,7 @@ export const GET = withAuth(async (req: NextRequest, authUser: AuthUser) => {
     reportCalculator.getFollowUpPunctuality(userId, dateRange),
     reportCalculator.getLossAnalysis(userId, dateRange),
     reportCalculator.getEmployeePipeline(userId, dateRange),
+    reportCalculator.getLeadDetails(userId, dateRange),
   ]);
 
   const days = Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000);
@@ -70,7 +71,7 @@ export const GET = withAuth(async (req: NextRequest, authUser: AuthUser) => {
     reportType: 'PERSONAL',
     user: { id: user.id, name: `${user.firstName} ${user.lastName}`, email: user.email, role: user.role },
     period: { startDate: istDateString(startDate), endDate: istDateString(endDate), days },
-    metrics: { leads, revenue, conversion, activities, salesCycle, performance, dailyActivity, comparison, followUpPunctuality, lossAnalysis, pipeline },
+    metrics: { leads, revenue, conversion, activities, salesCycle, performance, dailyActivity, comparison, followUpPunctuality, lossAnalysis, pipeline, leadDetails },
     topDeals,
   };
 

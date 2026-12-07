@@ -166,7 +166,85 @@ const STATUS_STYLE: Record<string, { bg: { argb: string }; text: { argb: string 
   ORDER: { bg: BLUE_BG, text: BLUE_TEXT },
   LOST: { bg: RED_BG, text: RED_TEXT },
   DROPPED: { bg: AMBER_BG, text: AMBER_TEXT },
+  SUCCESS: { bg: GREEN_BG, text: GREEN_TEXT },
+  FAILURE: { bg: RED_BG, text: RED_TEXT },
+  ACTIVE: { bg: BLUE_BG, text: BLUE_TEXT },
 };
+
+function addLeadsBreakdownSheet(
+  workbook: ExcelJS.Workbook,
+  title: string,
+  subtitle: string,
+  leadDetails: any,
+) {
+  if (!leadDetails) return;
+  const s = leadDetails.summary || {};
+  const items: any[] = leadDetails.items || [];
+
+  const sheet = workbook.addWorksheet('Leads Breakdown', {
+    pageSetup: { paperSize: 9, orientation: 'landscape' },
+    views: [{ showGridLines: false, state: 'frozen', ySplit: 4 }],
+  });
+  sheet.columns = [
+    { width: 16 }, { width: 28 }, { width: 24 }, { width: 18 },
+    { width: 14 }, { width: 16 }, { width: 14 }, { width: 18 },
+    { width: 14 }, { width: 14 },
+  ];
+
+  bannerTitle(sheet, title, subtitle, 10);
+
+  addKpiBlock(sheet, 'Leads Summary (Created, Success, Failure & Values)', [
+    { label: 'Total Leads Created', value: s.totalCreated ?? items.length },
+    { label: 'Success (Won / Order)', value: s.successCount ?? 0 },
+    { label: 'Failure (Lost / Dropped)', value: s.failureCount ?? 0 },
+    { label: 'Active / In Progress', value: s.activeCount ?? 0 },
+    { label: 'Win Rate', value: s.winRate ?? 0, fmt: 'percent' },
+    { label: 'Total Lead Value', value: s.totalValue ?? 0, fmt: 'currency' },
+    { label: 'Success Value (Won)', value: s.successValue ?? 0, fmt: 'currency' },
+    { label: 'Active Pipeline Value', value: s.activeValue ?? 0, fmt: 'currency' },
+    { label: 'Failure Value (Lost / Dropped)', value: s.failureValue ?? 0, fmt: 'currency' },
+  ], 10);
+
+  if (items.length > 0) {
+    addTable(
+      sheet,
+      `All Leads (${items.length})`,
+      ['Lead #', 'Opportunity', 'Company', 'Owner', 'Source', 'Status', 'Outcome', 'Quote Value', 'Created Date', 'Closed Date'],
+      [
+        ...items.map((l) => [
+          l.leadNumber || '—',
+          l.name,
+          l.company,
+          l.ownerName || '—',
+          l.source || '—',
+          l.status,
+          l.outcome,
+          Number(l.value || 0),
+          l.createdAt,
+          l.closedAt || '—',
+        ]),
+        [
+          'TOTAL',
+          `${items.length} leads`,
+          '',
+          '',
+          '',
+          '',
+          `${s.successCount ?? 0} Won / ${s.failureCount ?? 0} Failed`,
+          Number(s.totalValue || 0),
+          '',
+          '',
+        ],
+      ],
+      {
+        currencyCols: [7],
+        boldCols: [1, 7],
+        alignCenterCols: [8, 9],
+        statusCol: { index: 6, resolver: (v: string) => STATUS_STYLE[v] || null },
+      },
+    );
+  }
+}
 
 export interface PersonalReportInput {
   user: { id: string; name: string; email: string; role: string };
@@ -196,17 +274,17 @@ export async function generatePersonalReportExcel(report: PersonalReportInput): 
 
   bannerTitle(summary, `Personal Performance Report — ${user.name}`, `${user.role.replace(/_/g, ' ')} · ${user.email} · ${periodLabel}`, 7);
 
+  const ldSum = metrics.leadDetails?.summary;
   addKpiBlock(summary, 'Key Metrics Overview', [
-    { label: 'Total Leads', value: metrics.leads.total },
-    { label: 'Converted Leads', value: metrics.leads.converted },
-    { label: 'Win Rate', value: metrics.conversion.winRate, fmt: 'percent' },
-    { label: 'Conversion Rate', value: metrics.conversion.conversionRate, fmt: 'percent' },
-    { label: 'Total Revenue', value: metrics.revenue.total, fmt: 'currency' },
-    { label: 'Pipeline Value', value: metrics.revenue.pipeline, fmt: 'currency' },
-    { label: 'Average Deal Value', value: metrics.revenue.average, fmt: 'currency' },
+    { label: 'Total Leads Created', value: ldSum?.totalCreated ?? metrics.leads.total },
+    { label: 'Success (Won / Order)', value: ldSum?.successCount ?? metrics.leads.converted },
+    { label: 'Failure (Lost / Dropped)', value: ldSum?.failureCount ?? 0 },
+    { label: 'Active / In Progress', value: ldSum?.activeCount ?? 0 },
+    { label: 'Win Rate', value: ldSum?.winRate ?? metrics.conversion.winRate, fmt: 'percent' },
+    { label: 'Total Lead Value', value: ldSum?.totalValue ?? 0, fmt: 'currency' },
+    { label: 'Success Value (Won Revenue)', value: ldSum?.successValue ?? metrics.revenue.total, fmt: 'currency' },
+    { label: 'Active Pipeline Value', value: ldSum?.activeValue ?? metrics.revenue.pipeline, fmt: 'currency' },
     { label: 'Activities Logged', value: metrics.activities.total },
-    { label: 'Follow-ups Completed', value: metrics.activities.followupsCompleted },
-    { label: 'Tasks Completed', value: metrics.activities.tasksCompleted },
     ...(da0 ? [
       { label: 'Days Present', value: da0.daysPresent },
       { label: 'Total Logged Hours', value: da0.totalLoggedHours },
@@ -227,6 +305,15 @@ export async function generatePersonalReportExcel(report: PersonalReportInput): 
         alignCenterCols: [1, 2],
         boldCols: [0],
       },
+    );
+  }
+
+  if (metrics.leadDetails) {
+    addLeadsBreakdownSheet(
+      workbook,
+      `Leads Breakdown — ${user.name}`,
+      `${user.role.replace(/_/g, ' ')} · ${periodLabel}`,
+      metrics.leadDetails,
     );
   }
 
@@ -463,6 +550,82 @@ export async function generateOrderStatementExcel(input: OrderStatementInput): P
     ['Total Received', order.amountPaid],
     ['Balance Outstanding', balance],
   ], { currencyCols: [1], boldCols: [0] });
+
+  const buffer = (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
+  return buffer;
+}
+
+export interface TeamReportInput {
+  manager: { id: string; name: string; role: string };
+  period: { startDate: string; endDate: string; days: number };
+  teamSize: number;
+  metrics: any;
+}
+
+export async function generateTeamReportExcel(report: TeamReportInput): Promise<Buffer> {
+  const { manager, period, teamSize, metrics } = report;
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'eOrbitor Pulse';
+  workbook.created = new Date();
+
+  const periodLabel = `${new Date(period.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} – ${new Date(period.endDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}  (${period.days} days)`;
+
+  const summary = workbook.addWorksheet('Team Summary', {
+    pageSetup: { paperSize: 9, orientation: 'landscape' },
+    views: [{ showGridLines: false, state: 'frozen', ySplit: 4 }],
+  });
+  summary.columns = [
+    { width: 8 }, { width: 24 }, { width: 16 }, { width: 14 },
+    { width: 12 }, { width: 12 }, { width: 12 }, { width: 18 },
+    { width: 18 }, { width: 14 },
+  ];
+
+  bannerTitle(summary, `Team Performance Report — ${manager.name}`, `${manager.role.replace(/_/g, ' ')} · ${teamSize} Members · ${periodLabel}`, 10);
+
+  const ldSum = metrics.leadDetails?.summary;
+  addKpiBlock(summary, 'Team Leads Summary', [
+    { label: 'Team Size', value: teamSize },
+    { label: 'Total Leads Created', value: ldSum?.totalCreated ?? metrics.totals.totalLeads },
+    { label: 'Success (Won / Order)', value: ldSum?.successCount ?? metrics.totals.totalConverted },
+    { label: 'Failure (Lost / Dropped)', value: ldSum?.failureCount ?? metrics.totals.totalFailed ?? 0 },
+    { label: 'Active / In Progress', value: ldSum?.activeCount ?? metrics.totals.totalActive ?? 0 },
+    { label: 'Total Lead Value', value: ldSum?.totalValue ?? metrics.totals.totalLeadValue ?? 0, fmt: 'currency' },
+    { label: 'Won Revenue', value: metrics.totals.totalRevenue ?? 0, fmt: 'currency' },
+    { label: 'Average Win Rate', value: metrics.average.winRate ?? 0, fmt: 'percent' },
+  ], 10);
+
+  addTable(
+    summary,
+    'Member Breakdown (Leads Created, Outcomes & Values)',
+    ['Rank', 'Name', 'Role', 'Leads Created', 'Success', 'Failure', 'Active', 'Total Lead Value', 'Won Revenue', 'Win Rate (%)'],
+    (metrics.members || []).map((m: any) => [
+      m.rank,
+      m.name,
+      m.role.replace(/_/g, ' '),
+      m.leads,
+      m.converted,
+      m.failed ?? 0,
+      m.active ?? Math.max(0, (m.leads || 0) - (m.converted || 0) - (m.failed || 0)),
+      m.totalLeadValue ?? m.revenue ?? 0,
+      m.revenue ?? 0,
+      m.winRate ?? 0,
+    ]),
+    {
+      currencyCols: [7, 8],
+      percentCols: [9],
+      boldCols: [1, 3],
+      alignCenterCols: [0],
+    },
+  );
+
+  if (metrics.leadDetails) {
+    addLeadsBreakdownSheet(
+      workbook,
+      `All Team Leads — ${manager.name}`,
+      periodLabel,
+      metrics.leadDetails,
+    );
+  }
 
   const buffer = (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
   return buffer;

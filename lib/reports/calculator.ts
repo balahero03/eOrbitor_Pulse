@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { Decimal } from '@prisma/client/runtime/library';
 import { istDateString } from '@/lib/istDate';
+import { resolveQuoteValuesForLeads } from '@/lib/leadQuoteValue';
 
 export interface DateRange {
   startDate: Date;
@@ -8,13 +9,150 @@ export interface DateRange {
 }
 
 const WON_STATUSES = ['WON', 'ORDER'] as const;
+const LOST_STATUSES = ['LOST', 'DROPPED'] as const;
 const CLOSED_STATUSES = ['WON', 'ORDER', 'LOST', 'DROPPED'] as const;
+
+export type LeadOutcome = 'SUCCESS' | 'FAILURE' | 'ACTIVE';
+
+export interface LeadDetailItem {
+  id: string;
+  leadNumber: string;
+  name: string;
+  company: string;
+  ownerId: string;
+  ownerName: string;
+  source: string;
+  status: string;
+  outcome: LeadOutcome;
+  value: number;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface LeadDetailsReport {
+  summary: {
+    totalCreated: number;
+    successCount: number;
+    failureCount: number;
+    activeCount: number;
+    totalValue: number;
+    successValue: number;
+    failureValue: number;
+    activeValue: number;
+    winRate: number;
+  };
+  items: LeadDetailItem[];
+}
 
 function toNumber(val: Decimal | null | undefined): number {
   return val ? Number(val) : 0;
 }
 
 export class ReportCalculator {
+  async getLeadDetails(userIds: string | string[], dateRange: DateRange): Promise<LeadDetailsReport> {
+    const ids = Array.isArray(userIds) ? userIds : [userIds];
+    if (ids.length === 0) {
+      return {
+        summary: {
+          totalCreated: 0, successCount: 0, failureCount: 0, activeCount: 0,
+          totalValue: 0, successValue: 0, failureValue: 0, activeValue: 0, winRate: 0,
+        },
+        items: [],
+      };
+    }
+
+    const leads = await prisma.lead.findMany({
+      where: {
+        assignedToId: { in: ids },
+        deletedAt: null,
+        createdAt: { gte: dateRange.startDate, lte: dateRange.endDate },
+      },
+      select: {
+        id: true,
+        leadNumber: true,
+        quoteNo: true,
+        name: true,
+        company: true,
+        source: true,
+        status: true,
+        quoteValue: true,
+        createdAt: true,
+        closedAt: true,
+        assignedToId: true,
+        assignedTo: { select: { firstName: true, lastName: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const quoteMap = await resolveQuoteValuesForLeads(leads.map((l) => l.id));
+
+    let successCount = 0;
+    let failureCount = 0;
+    let activeCount = 0;
+    let totalValue = 0;
+    let successValue = 0;
+    let failureValue = 0;
+    let activeValue = 0;
+
+    const items: LeadDetailItem[] = leads.map((lead) => {
+      const value = quoteMap.get(lead.id) ?? toNumber(lead.quoteValue);
+      const outcome: LeadOutcome = (WON_STATUSES as readonly string[]).includes(lead.status)
+        ? 'SUCCESS'
+        : (LOST_STATUSES as readonly string[]).includes(lead.status)
+          ? 'FAILURE'
+          : 'ACTIVE';
+
+      totalValue += value;
+      if (outcome === 'SUCCESS') {
+        successCount++;
+        successValue += value;
+      } else if (outcome === 'FAILURE') {
+        failureCount++;
+        failureValue += value;
+      } else {
+        activeCount++;
+        activeValue += value;
+      }
+
+      const ownerName = lead.assignedTo
+        ? `${lead.assignedTo.firstName} ${lead.assignedTo.lastName || ''}`.trim()
+        : 'Unassigned';
+
+      return {
+        id: lead.id,
+        leadNumber: lead.leadNumber || lead.quoteNo || '—',
+        name: lead.name,
+        company: lead.company,
+        ownerId: lead.assignedToId,
+        ownerName,
+        source: lead.source,
+        status: lead.status,
+        outcome,
+        value,
+        createdAt: istDateString(lead.createdAt),
+        closedAt: lead.closedAt ? istDateString(lead.closedAt) : null,
+      };
+    });
+
+    const decided = successCount + failureCount;
+    const winRate = decided > 0 ? Math.round((successCount / decided) * 1000) / 10 : 0;
+
+    return {
+      summary: {
+        totalCreated: items.length,
+        successCount,
+        failureCount,
+        activeCount,
+        totalValue,
+        successValue,
+        failureValue,
+        activeValue,
+        winRate,
+      },
+      items,
+    };
+  }
+
   async getLeadMetrics(userId: string, dateRange: DateRange) {
     const { startDate, endDate } = dateRange;
     const base = { assignedToId: userId };
@@ -506,9 +644,27 @@ export class ReportCalculator {
     if (teamMembers.length === 0) {
       return {
         members: [],
-        totals: { totalLeads: 0, totalConverted: 0, totalRevenue: 0, totalActivities: 0 },
+        totals: { totalLeads: 0, totalConverted: 0, totalFailed: 0, totalActive: 0, totalLeadValue: 0, totalRevenue: 0, totalActivities: 0 },
         average: { revenue: 0, leads: 0, winRate: 0 },
+        leadDetails: await this.getLeadDetails([], dateRange),
       };
+    }
+
+    const teamLeadDetails = await this.getLeadDetails(teamMembers.map((m) => m.id), dateRange);
+    const byOwner = new Map<string, { total: number; success: number; failure: number; active: number; totalValue: number; successValue: number }>();
+    for (const item of teamLeadDetails.items) {
+      const bucket = byOwner.get(item.ownerId) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
+      bucket.total++;
+      bucket.totalValue += item.value;
+      if (item.outcome === 'SUCCESS') {
+        bucket.success++;
+        bucket.successValue += item.value;
+      } else if (item.outcome === 'FAILURE') {
+        bucket.failure++;
+      } else {
+        bucket.active++;
+      }
+      byOwner.set(item.ownerId, bucket);
     }
 
     const memberMetrics = await Promise.all(
@@ -520,27 +676,34 @@ export class ReportCalculator {
           this.getActivityMetrics(member.id, dateRange),
           this.getDailyActivityMetrics(member.id, dateRange),
         ]);
+        const own = byOwner.get(member.id) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
         return {
           userId: member.id,
           name: `${member.firstName} ${member.lastName}`,
           role: member.role,
-          leads: leadsM.total,
-          converted: leadsM.converted,
-          revenue: revenueM.total,
+          leads: own.total,
+          converted: own.success,
+          failed: own.failure,
+          active: own.active,
+          totalLeadValue: own.totalValue,
+          revenue: Math.max(revenueM.total, own.successValue),
           avgDealValue: revenueM.average,
-          winRate: conversionM.winRate,
+          winRate: own.success + own.failure > 0 ? Math.round((own.success / (own.success + own.failure)) * 1000) / 10 : conversionM.winRate,
           activities: activitiesM.total,
           dailyActivity: dailyM,
         };
       })
     );
 
-    const sorted = memberMetrics.sort((a, b) => b.revenue - a.revenue);
+    const sorted = memberMetrics.sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
     const n = sorted.length;
 
     const totals = {
-      totalLeads: sorted.reduce((s, m) => s + m.leads, 0),
-      totalConverted: sorted.reduce((s, m) => s + m.converted, 0),
+      totalLeads: teamLeadDetails.summary.totalCreated,
+      totalConverted: teamLeadDetails.summary.successCount,
+      totalFailed: teamLeadDetails.summary.failureCount,
+      totalActive: teamLeadDetails.summary.activeCount,
+      totalLeadValue: teamLeadDetails.summary.totalValue,
       totalRevenue: sorted.reduce((s, m) => s + m.revenue, 0),
       totalActivities: sorted.reduce((s, m) => s + m.activities, 0),
     };
@@ -553,6 +716,7 @@ export class ReportCalculator {
         leads: Math.round(totals.totalLeads / n),
         winRate: Math.round((sorted.reduce((s, m) => s + m.winRate, 0) / n) * 10) / 10,
       },
+      leadDetails: teamLeadDetails,
     };
   }
 

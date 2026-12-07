@@ -24,13 +24,12 @@ interface UserOption {
   role: string;
 }
 
-type ReportType = 'personal' | 'team' | 'pipeline';
+type ReportType = 'personal' | 'team';
 type QuickFilter = { label: string; days?: number; ytd?: boolean };
 
 const REPORT_TYPES: { value: ReportType; label: string; description: string; icon: any }[] = [
-  { value: 'personal', label: 'Personal Performance', description: 'Your sales metrics, win rate & revenue', icon: UserIcon },
-  { value: 'team', label: 'Team Performance', description: 'Leaderboard & aggregated team metrics', icon: UsersIcon },
-  { value: 'pipeline', label: 'Pipeline Health', description: 'Deal stages, values & forecast', icon: ChartBarIcon },
+  { value: 'personal', label: 'Individual Lead & Sales Report', description: 'Leads created, each lead value, success/failure summary & activity', icon: UserIcon },
+  { value: 'team', label: 'Team Lead & Sales Report', description: 'Team-wide lead counts, per-rep breakdown & all lead values', icon: UsersIcon },
 ];
 
 const QUICK_FILTERS: QuickFilter[] = [
@@ -135,11 +134,9 @@ export default function ReportsPage() {
       if (reportType === 'personal') {
         endpoint = '/api/reports/personal';
         params.set('userId', selectedUserId);
-      } else if (reportType === 'team') {
+      } else {
         endpoint = '/api/reports/team';
         params.set('managerId', selectedUserId);
-      } else {
-        endpoint = '/api/reports/pipeline';
       }
 
       const res = await fetch(`${endpoint}?${params.toString()}`, {
@@ -183,7 +180,7 @@ export default function ReportsPage() {
               {/* Report type */}
               <div className="mb-6">
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Report Type</p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {REPORT_TYPES.map(rt => (
                     <button
                       key={rt.value}
@@ -326,12 +323,11 @@ export default function ReportsPage() {
 
             {/* Tips card */}
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-4">
-              <p className="text-xs font-semibold text-blue-800 mb-2">Report Tips</p>
+              <p className="text-xs font-semibold text-blue-800 mb-2">What&apos;s Included</p>
               <ul className="text-xs text-blue-700 space-y-1.5 list-disc list-inside">
-                <li>Use <strong>Last 30 Days</strong> for monthly review</li>
-                <li>Use <strong>Year-to-Date</strong> for annual planning</li>
-                <li>Team reports show ranked leaderboard</li>
-                <li>Pipeline report shows all deal stages</li>
+                <li>Total leads created, Success, Failure &amp; Active counts</li>
+                <li>Individual lead quote values &amp; outcome status</li>
+                <li>One-click Excel download with full lead breakdown</li>
               </ul>
             </div>
           </div>
