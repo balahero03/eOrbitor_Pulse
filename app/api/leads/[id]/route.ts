@@ -5,6 +5,7 @@ import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
 import { parseMoneyField } from '@/lib/money';
 import { assertAssignableUsers } from '@/lib/userRefs';
+import { resolveQuoteValuesForLeads, resolveFirstQuoteDatesForLeads } from '@/lib/leadQuoteValue';
 
 async function getTeamIds(managerId: string): Promise<string[]> {
   const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
@@ -73,7 +74,19 @@ export const GET = withAuth(async (_req: NextRequest, user: AuthUser) => {
     },
   });
 
-  return NextResponse.json({ ...lead, presalesUsers, pendingTransfer });
+  const [quoteValueMap, firstQuoteDateMap] = await Promise.all([
+    resolveQuoteValuesForLeads([lead.id]),
+    lead.rfqDate ? Promise.resolve(new Map<string, Date>()) : resolveFirstQuoteDatesForLeads([lead.id]),
+  ]);
+  const resolvedQuoteValue = quoteValueMap.get(lead.id);
+
+  return NextResponse.json({
+    ...lead,
+    quoteValue: resolvedQuoteValue ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
+    rfqDate: lead.rfqDate ?? firstQuoteDateMap.get(lead.id) ?? null,
+    presalesUsers,
+    pendingTransfer,
+  });
 });
 
 export const PATCH = withAuth(async (req: NextRequest, user: AuthUser) => {

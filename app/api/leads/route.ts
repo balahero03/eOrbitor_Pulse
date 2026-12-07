@@ -8,6 +8,7 @@ import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { createWithLeadNumber } from '@/lib/leadNumber';
 import { parseMoneyField } from '@/lib/money';
 import { assertAssignableUsers } from '@/lib/userRefs';
+import { resolveQuoteValuesForLeads, resolveFirstQuoteDatesForLeads } from '@/lib/leadQuoteValue';
 
 export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   const { searchParams } = new URL(req.url);
@@ -142,6 +143,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
         assignedTo: { select: { firstName: true, lastName: true } },
         broughtBy: { select: { firstName: true, lastName: true } },
         linkedCustomer: { select: { id: true, companyName: true } },
+        followUps: { select: { scheduledDate: true }, orderBy: { scheduledDate: 'desc' }, take: 1 },
         createdAt: true, updatedAt: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -149,8 +151,20 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     prisma.lead.count({ where }),
   ]);
 
+  const leadIdsMissingRfq = leads.filter((l) => !l.rfqDate).map((l) => l.id);
+  const [quoteValueMap, firstQuoteDateMap] = await Promise.all([
+    resolveQuoteValuesForLeads(leads.map((l) => l.id)),
+    resolveFirstQuoteDatesForLeads(leadIdsMissingRfq),
+  ]);
+  const enrichedLeads = leads.map(({ followUps, ...lead }) => ({
+    ...lead,
+    quoteValue: quoteValueMap.get(lead.id) ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
+    rfqDate: lead.rfqDate ?? firstQuoteDateMap.get(lead.id) ?? null,
+    followUpDate: lead.followUpDate ?? followUps[0]?.scheduledDate ?? null,
+  }));
+
   return NextResponse.json({
-    leads,
+    leads: enrichedLeads,
     pagination: paginationMeta(page, limit, total),
   });
 });

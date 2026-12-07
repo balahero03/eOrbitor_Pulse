@@ -7,6 +7,7 @@ import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { leadQuoteNumber } from '@/lib/leadNumber';
 import { ForbiddenError, ValidationError } from '@/lib/errors';
 import { parseMoneyInput } from '@/lib/money';
+import { syncLeadQuoteValue } from '@/lib/leadQuoteValue';
 
 const MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'BACKEND_TEAM'];
 
@@ -336,6 +337,10 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
       if (isNumberCollision && attempt < MAX_ATTEMPTS - 1) continue;
       throw err;
     }
+  }
+
+  if (leadId) {
+    await syncLeadQuoteValue(leadId);
   }
 
   return NextResponse.json(quotation, { status: 201 });

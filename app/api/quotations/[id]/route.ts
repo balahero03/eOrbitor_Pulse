@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { parseMoneyInput } from '@/lib/money';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
+import { syncLeadQuoteValue } from '@/lib/leadQuoteValue';
 
 async function getTeamIds(managerId: string): Promise<string[]> {
   const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
@@ -203,6 +204,11 @@ export const PATCH = withAuth(async (req: NextRequest, user: AuthUser) => {
       orders: { where: { quotationId: id } },
     },
   });
+
+  const effectiveLeadId = quotation.leadId ?? quotation.deal?.leadId;
+  if (effectiveLeadId) {
+    await syncLeadQuoteValue(effectiveLeadId);
+  }
 
   return NextResponse.json(quotation);
 });
