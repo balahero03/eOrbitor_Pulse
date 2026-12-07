@@ -52,7 +52,7 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
     where: { id },
     data: {
       stage: newStage,
-      ...(newStage === 'CLOSURE' || newStage === 'ONGOING' ? { closedAt: new Date() } : {}),
+      closedAt: newStage === 'CLOSURE' || newStage === 'ONGOING' ? new Date() : null,
     },
   });
 

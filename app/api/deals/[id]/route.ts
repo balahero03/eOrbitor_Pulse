@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { parseDateInput } from '@/lib/queryFilters';
+import { parseDateInput, parseIntegerInput } from '@/lib/queryFilters';
+import { parseMoneyField } from '@/lib/money';
 import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { NotFoundError, ForbiddenError } from '@/lib/errors';
@@ -55,17 +56,22 @@ export const PATCH = withAuth(async (req: NextRequest, user: AuthUser) => {
     throw new ForbiddenError('Use the stage-move action to change a deal\'s stage.');
   }
 
+  const parsedDealValue = dealValue !== undefined ? parseMoneyField(dealValue, 'Deal value') : undefined;
+  const parsedWinProb = winProbability !== undefined
+    ? parseIntegerInput(winProbability, 'win probability', { min: 0, max: 100 })
+    : undefined;
+
   const deal = await prisma.deal.update({
     where: { id },
     data: {
       ...(dealName && { dealName }),
       ...(stage && { stage }),
-      ...(dealValue !== undefined && { dealValue }),
-      ...(winProbability !== undefined && { winProbability }),
+      ...(parsedDealValue !== undefined && { dealValue: parsedDealValue }),
+      ...(parsedWinProb !== undefined && { winProbability: parsedWinProb }),
       ...(expectedCloseDate && { expectedCloseDate: parseDateInput(expectedCloseDate, 'expected close date') }),
       ...(nextAction !== undefined && { nextAction }),
       ...(lostReason !== undefined && { lostReason }),
-      ...(stage === 'CLOSURE' || stage === 'ONGOING' ? { closedAt: new Date() } : {}),
+      ...(stage === 'CLOSURE' || stage === 'ONGOING' ? { closedAt: new Date() } : stage ? { closedAt: null } : {}),
     },
   });
 

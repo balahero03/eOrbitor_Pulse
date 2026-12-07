@@ -4,6 +4,7 @@ import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
 import { saveBase64Files } from '@/lib/storage';
 import { parseMoneyInput } from '@/lib/money';
+import { parseDateInput } from '@/lib/queryFilters';
 
 async function getTeamIds(managerId: string): Promise<string[]> {
   const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
@@ -173,7 +174,7 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
       data: {
         orderId,
         amount: value.toString(),
-        paidAt: paidAt ? new Date(paidAt) : new Date(),
+        paidAt: (paidAt ? parseDateInput(paidAt, 'payment date') : null) ?? new Date(),
         mode: mode || null,
         reference: reference?.trim() || null,
         remarks: remarks?.trim() || null,

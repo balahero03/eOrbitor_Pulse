@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
+import { parseDateInput } from '@/lib/queryFilters';
 
 async function getTeamIds(managerId: string): Promise<string[]> {
   const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
@@ -44,7 +45,7 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
     where: { id },
     data: {
       status: 'FULFILLED',
-      deliveryDate: deliveryDate ? new Date(deliveryDate) : new Date(),
+      deliveryDate: deliveryDate ? parseDateInput(deliveryDate, 'delivery date') : new Date(),
     },
     include: {
       customer: true,

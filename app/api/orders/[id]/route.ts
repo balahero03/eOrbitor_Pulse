@@ -256,7 +256,7 @@ export const DELETE = withAuth(async (req: NextRequest, user: AuthUser) => {
     where: { id },
     include: { deal: { select: { assignedToId: true } } },
   });
-  if (!order) throw new NotFoundError('Order');
+  if (!order || order.deletedAt) throw new NotFoundError('Order');
   if (!(await inScope(user, order.deal?.assignedToId))) throw new ForbiddenError();
 
   // Admins delete immediately; everyone else must go through the existing

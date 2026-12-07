@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
-import { NotFoundError, ForbiddenError } from '@/lib/errors';
+import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
 import { notifyAdminsAndManagers } from '@/lib/notify';
 
 async function getTeamIds(managerId: string): Promise<string[]> {
@@ -25,6 +25,9 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
   const quotation = await prisma.quotation.findUnique({ where: { id } });
   if (!quotation) throw new NotFoundError('Quotation');
   if (!(await inScope(user, quotation.createdById))) throw new ForbiddenError();
+  if (quotation.status === 'ACCEPTED' || quotation.status === 'REJECTED') {
+    throw new ValidationError('An accepted or rejected quotation cannot be sent.');
+  }
 
   // Update status to SENT and set sentAt timestamp
   const updated = await prisma.quotation.update({
