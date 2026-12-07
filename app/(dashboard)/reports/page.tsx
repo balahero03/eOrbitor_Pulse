@@ -6,12 +6,15 @@ import { istToday, shiftIstDate } from '@/lib/istDate';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRequireRole } from '@/lib/hooks/useRequireRole';
-import { UserIcon, UsersIcon, ChartBarIcon } from '@heroicons/react/24/outline';
+import { UserIcon, UsersIcon, ArrowDownTrayIcon } from '@heroicons/react/24/outline';
 import SearchableSelect from '@/components/SearchableSelect';
+import { readFilterCookie, saveFilterCookie } from '@/lib/filterCookies';
+import { generatePersonalReportExcel, generateTeamReportExcel } from '@/lib/excel-export';
 
 interface RecentReport {
   id: string;
   type: string;
+  targetName?: string | null;
   generatedAt: string;
   startDate: string;
   endDate: string;
@@ -25,7 +28,9 @@ interface UserOption {
 }
 
 type ReportType = 'personal' | 'team';
-type QuickFilter = { label: string; days?: number; ytd?: boolean };
+type QuickFilter = { label: string; days?: number; ytd?: boolean; today?: boolean; thisMonth?: boolean };
+
+const REPORTS_COOKIE = 'eorbitor_reports_prefs';
 
 const REPORT_TYPES: { value: ReportType; label: string; description: string; icon: any }[] = [
   { value: 'personal', label: 'Individual Lead & Sales Report', description: 'Leads created, each lead value, success/failure summary & activity', icon: UserIcon },
@@ -33,9 +38,11 @@ const REPORT_TYPES: { value: ReportType; label: string; description: string; ico
 ];
 
 const QUICK_FILTERS: QuickFilter[] = [
+  { label: 'Today', today: true },
   { label: 'Last 7 Days', days: 7 },
   { label: 'Last 30 Days', days: 30 },
   { label: 'Last 90 Days', days: 90 },
+  { label: 'This Month', thisMonth: true },
   { label: 'Year-to-Date', ytd: true },
 ];
 
@@ -56,14 +63,39 @@ export default function ReportsPage() {
   const [recentReports, setRecentReports] = useState<RecentReport[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
   const [activeFilter, setActiveFilter] = useState('Last 30 Days');
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
 
   useEffect(() => {
     const today = istToday();
-    setStartDate(shiftIstDate(today, -30));
-    setEndDate(today);
+    const defaults = {
+      reportType: 'personal',
+      selectedUserId: '',
+      activeFilter: 'Last 30 Days',
+      startDate: shiftIstDate(today, -30),
+      endDate: today,
+    };
+    const saved = readFilterCookie(REPORTS_COOKIE, defaults);
+    setReportType(saved.reportType === 'team' ? 'team' : 'personal');
+    if (saved.selectedUserId) setSelectedUserId(saved.selectedUserId);
+    setActiveFilter(saved.activeFilter);
+    setStartDate(saved.startDate || defaults.startDate);
+    setEndDate(saved.endDate || defaults.endDate);
+    setPrefsHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveFilterCookie(REPORTS_COOKIE, {
+      reportType,
+      selectedUserId,
+      activeFilter,
+      startDate,
+      endDate,
+    });
+  }, [reportType, selectedUserId, activeFilter, startDate, endDate, prefsHydrated]);
 
   useEffect(() => {
     const init = async () => {
@@ -80,7 +112,7 @@ export default function ReportsPage() {
         if (meRes.ok) {
           const me = await meRes.json();
           setCurrentUser(me);
-          setSelectedUserId(me.id);
+          setSelectedUserId((prev) => prev || me.id);
         }
 
         if (usersRes.ok) {
@@ -110,12 +142,50 @@ export default function ReportsPage() {
   const applyQuickFilter = (filter: QuickFilter) => {
     const today = istToday();
     setActiveFilter(filter.label);
-    if (filter.ytd) {
+    if (filter.today) {
+      setStartDate(today);
+    } else if (filter.thisMonth) {
+      setStartDate(`${today.slice(0, 7)}-01`);
+    } else if (filter.ytd) {
       setStartDate(`${today.slice(0, 4)}-01-01`);
     } else if (filter.days) {
       setStartDate(shiftIstDate(today, -filter.days));
     }
     setEndDate(today);
+  };
+
+  const resetPreferences = () => {
+    const today = istToday();
+    setReportType('personal');
+    if (currentUser) setSelectedUserId(currentUser.id);
+    setActiveFilter('Last 30 Days');
+    setStartDate(shiftIstDate(today, -30));
+    setEndDate(today);
+    setError('');
+  };
+
+  const fetchGeneratedReport = async () => {
+    const token = localStorage.getItem('token');
+    const params = new URLSearchParams({ startDate, endDate });
+
+    let endpoint = '';
+    if (reportType === 'personal') {
+      endpoint = '/api/reports/personal';
+      params.set('userId', selectedUserId);
+    } else {
+      endpoint = '/api/reports/team';
+      params.set('managerId', selectedUserId);
+    }
+
+    const res = await fetch(`${endpoint}?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json.message ?? 'Failed to generate report');
+    }
+    return json;
   };
 
   const handleGenerate = async () => {
@@ -127,33 +197,54 @@ export default function ReportsPage() {
 
     setGenerating(true);
     try {
-      const token = localStorage.getItem('token');
-      const params = new URLSearchParams({ startDate, endDate });
-
-      let endpoint = '';
-      if (reportType === 'personal') {
-        endpoint = '/api/reports/personal';
-        params.set('userId', selectedUserId);
-      } else {
-        endpoint = '/api/reports/team';
-        params.set('managerId', selectedUserId);
-      }
-
-      const res = await fetch(`${endpoint}?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.message ?? 'Failed to generate report');
-        return;
-      }
-
+      const json = await fetchGeneratedReport();
       router.push(`/reports/${json.id}`);
     } catch (e: any) {
       setError(e.message ?? 'Unexpected error');
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleDirectDownload = async () => {
+    setError('');
+    if (!startDate || !endDate) {
+      setError('Please select a date range.');
+      return;
+    }
+
+    setDownloading(true);
+    try {
+      const json = await fetchGeneratedReport();
+      const buffer = reportType === 'personal'
+        ? await generatePersonalReportExcel({
+            user: json.user,
+            period: json.period,
+            metrics: json.metrics,
+            topDeals: json.topDeals,
+          })
+        : await generateTeamReportExcel({
+            manager: json.manager,
+            period: json.period,
+            teamSize: json.teamSize,
+            metrics: json.metrics,
+          });
+
+      const blob = new Blob([new Uint8Array(buffer)], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const slug = (reportType === 'personal' ? json.user?.name : json.manager?.name || 'team')
+        .replace(/\s+/g, '-');
+      link.download = `${reportType}-report-${slug}-${startDate}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setError(e.message ?? 'Failed to download Excel');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -175,7 +266,16 @@ export default function ReportsPage() {
           {/* ── Generate Form ── */}
           <div className="lg:col-span-2">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-3.5 sm:p-6">
-              <h2 className="text-base font-semibold text-gray-800 mb-5">Generate New Report</h2>
+              <div className="flex items-center justify-between mb-5">
+                <h2 className="text-base font-semibold text-gray-800">Generate New Report</h2>
+                <button
+                  type="button"
+                  onClick={resetPreferences}
+                  className="text-xs text-gray-500 hover:text-blue-600 underline"
+                >
+                  Reset defaults
+                </button>
+              </div>
 
               {/* Report type */}
               <div className="mb-6">
@@ -267,20 +367,56 @@ export default function ReportsPage() {
                 </div>
               )}
 
-              <button
-                onClick={handleGenerate}
-                disabled={generating || loadingInit || !startDate || !endDate}
-                className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors"
-              >
-                {generating ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Generating…
+              {/* Selection summary */}
+              {startDate && endDate && (
+                <div className="mb-4 px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-600 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong className="text-gray-800">
+                      {reportType === 'personal' ? 'Individual' : 'Team'}
+                    </strong>
+                    {' · '}
+                    {users.find((u) => u.id === selectedUserId)
+                      ? `${users.find((u) => u.id === selectedUserId)!.firstName} ${users.find((u) => u.id === selectedUserId)!.lastName}`.trim()
+                      : 'Current User'}
                   </span>
-                ) : (
-                  'Generate Report'
-                )}
-              </button>
+                  <span className="font-mono text-gray-500">{startDate} → {endDate}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  onClick={handleGenerate}
+                  disabled={generating || downloading || loadingInit || !startDate || !endDate}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors"
+                >
+                  {generating ? (
+                    <span className="flex items-center justify-center gap-2">
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      Generating…
+                    </span>
+                  ) : (
+                    'Generate & View Report'
+                  )}
+                </button>
+
+                <button
+                  onClick={handleDirectDownload}
+                  disabled={generating || downloading || loadingInit || !startDate || !endDate}
+                  className="w-full py-3 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  {downloading ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      Exporting…
+                    </>
+                  ) : (
+                    <>
+                      <ArrowDownTrayIcon className="w-4 h-4" />
+                      Download Excel
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -300,15 +436,22 @@ export default function ReportsPage() {
                       href={`/reports/${r.id}`}
                       className="block p-3 rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-all group"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                          r.type === 'PERSONAL' ? 'bg-blue-100 text-blue-700' :
-                          r.type === 'TEAM' ? 'bg-green-100 text-green-700' :
-                          'bg-purple-100 text-purple-700'
-                        }`}>
-                          {r.type}
-                        </span>
-                        <span className="text-xs text-gray-400 group-hover:text-blue-500">View →</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                            r.type === 'PERSONAL' ? 'bg-blue-100 text-blue-700' :
+                            r.type === 'TEAM' ? 'bg-green-100 text-green-700' :
+                            'bg-purple-100 text-purple-700'
+                          }`}>
+                            {r.type}
+                          </span>
+                          {r.targetName && (
+                            <span className="text-xs font-semibold text-gray-800 truncate">
+                              {r.targetName}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs text-gray-400 group-hover:text-blue-500 flex-shrink-0">View →</span>
                       </div>
                       <p className="text-xs text-gray-500 mt-1.5">
                         {new Date(r.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
