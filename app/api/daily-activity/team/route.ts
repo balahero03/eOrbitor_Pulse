@@ -60,10 +60,13 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
       select: { id: true },
     });
     const teamIds = [user.id, ...teamMembers.map((u) => u.id)];
-    where.userId = { in: teamIds };
+    if (filterUserId && !teamIds.includes(filterUserId)) {
+      throw new ForbiddenError('You can only view activity for your own team');
+    }
+    where.userId = filterUserId ? filterUserId : { in: teamIds };
+  } else if (filterUserId) {
+    where.userId = filterUserId;
   }
-
-  if (filterUserId) where.userId = filterUserId;
 
   const activities = await prisma.dailyActivity.findMany({
     where,
