@@ -12,6 +12,7 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { DropdownPortal } from '@/components/DropdownPortal';
 import { buttonClasses } from '@/components/Button';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 interface User {
   id: string;
@@ -351,7 +352,14 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [activeMenuUserId, setActiveMenuUserId] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  const [savedState, setSavedState] = useCookieState('eorbitor_users_state', {
+    search: '',
+    roleFilter: '',
+  });
+  const search = savedState.search;
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
+  const roleFilter = savedState.roleFilter;
+  const setRoleFilter = (v: string) => setSavedState((s) => ({ ...s, roleFilter: v }));
 
   // Modal state
   const [modal, setModal] = useState<ModalMode | null>(null);
@@ -952,7 +960,7 @@ export default function UsersPage() {
     { label: 'On Field Team', Icon: UsersMultiIcon, role: 'ON_FIELD_TEAM' },
   ];
 
-  const [roleFilter, setRoleFilter] = useState('');
+  // Filter by role & search (persisted in cookie)
 
   // "View all results" / bare Enter on the search box narrows the tables
   // below to matching users — everything's already loaded client-side, so

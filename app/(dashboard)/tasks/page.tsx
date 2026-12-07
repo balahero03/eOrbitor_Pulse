@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 import { useRouter } from 'next/navigation';
 import { useDelayedFlag } from '@/lib/hooks/useDelayedFlag';
 import Link from 'next/link';
@@ -72,20 +73,24 @@ export default function TasksPage() {
   // includes other people's tasks — an On-Field rep's list is their own tasks
   // either way, so the toggle would just be a no-op for them.
   const showMyTasksTab = canAssignOthers;
-  const [myTasksOnly, setMyTasksOnly] = useState(false);
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_tasks_state', {
+    myTasksOnly: false,
+    status: '',
+    priority: '',
+    search: '',
+    page: 1,
+  });
+  const myTasksOnly = savedState.myTasksOnly;
+  const setMyTasksOnly = (v: boolean) => setSavedState((s) => ({ ...s, myTasksOnly: v }));
+  const page = savedState.page;
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
+
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
-  // `loading` gates only the first paint; `refreshing` covers every later
-  // fetch so a status/priority filter change dims the current rows instead
-  // of replacing them with a spinner.
   const [refreshing, setRefreshing] = useState(false);
-  // Only actually dims the list once the fetch has been running for 150ms —
-  // see lib/hooks/useDelayedFlag.ts. Without this, a fast API response
-  // reverses the opacity transition before it ever finishes animating, which
-  // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const limit = 20;
 
   const [showFilters, setShowFilters] = useState(false);
@@ -94,7 +99,17 @@ export default function TasksPage() {
     priority: '',
     search: '',
   });
-  const [applied, setApplied] = useState({ status: '', priority: '', search: '' });
+  const applied = { status: savedState.status, priority: savedState.priority, search: savedState.search };
+  const setApplied = (v: { status: string; priority: string; search: string } | ((prev: { status: string; priority: string; search: string }) => { status: string; priority: string; search: string })) =>
+    setSavedState((s) => {
+      const next = typeof v === 'function' ? v({ status: s.status, priority: s.priority, search: s.search }) : v;
+      return { ...s, ...next };
+    });
+
+  useEffect(() => {
+    if (!hydrated) return;
+    setFilters({ status: savedState.status, priority: savedState.priority, search: savedState.search });
+  }, [hydrated]);
 
   const fetchTasks = useCallback(async () => {
     setRefreshing(true);
@@ -121,7 +136,10 @@ export default function TasksPage() {
     }
   }, [page, applied, myTasksOnly, currentUser]);
 
-  useEffect(() => { fetchTasks(); }, [fetchTasks]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchTasks();
+  }, [fetchTasks, hydrated]);
 
   const applyFilters = () => {
     setPage(1);

@@ -9,6 +9,7 @@ import LiveSearchDropdown, { highlightMatch } from '@/components/LiveSearchDropd
 import PageContainer from '@/components/PageContainer';
 import { PhoneGlyph, MailGlyph } from '@/components/icons';
 import { buttonClasses } from '@/components/Button';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 interface Customer {
   id: string;
@@ -51,13 +52,24 @@ export default function CustomersPage() {
   // reverses the opacity transition before it ever finishes animating, which
   // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_customers_state', {
+    search: '',
+    categoryFilter: '',
+    page: 1,
+  });
+  const search = savedState.search;
+  const categoryFilter = savedState.categoryFilter;
+  const page = savedState.page;
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v, page: 1 }));
+  const setCategoryFilter = (v: string) => setSavedState((s) => ({ ...s, categoryFilter: v }));
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
   const [pagination, setPagination] = useState<any>(null);
-  const [page, setPage] = useState(1);
 
-  useEffect(() => { setPage(1); }, [search]);
-  useEffect(() => { fetchCustomers(); }, [page, search]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchCustomers();
+  }, [page, search, hydrated]);
 
   // Mirrors fetchCustomers' own won-lead + manual-customer merge, but scoped
   // to a small `limit` for the live dropdown rather than the full page list.

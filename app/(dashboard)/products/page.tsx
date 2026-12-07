@@ -14,6 +14,7 @@ import FilterPanel from '@/components/FilterPanel';
 import NumberField from '@/components/NumberField';
 import { InlineLoader } from '@/components/BrandedLoader';
 import { useToast } from '@/components/Toast';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 interface Product {
   id: string;
@@ -348,9 +349,18 @@ export default function ProductsPage() {
   // reverses the opacity transition before it ever finishes animating, which
   // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_products_state', {
+    page: 1,
+    search: '',
+    categoryFilter: '',
+  });
+  const page = savedState.page;
+  const search = savedState.search;
+  const categoryFilter = savedState.categoryFilter;
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
+  const setCategoryFilter = (v: string) => setSavedState((s) => ({ ...s, categoryFilter: v }));
   const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [userRole, setUserRole] = useState('');
@@ -377,7 +387,10 @@ export default function ProductsPage() {
     fetchCategories();
   }, []);
 
-  useEffect(() => { fetchProducts(); }, [page, categoryFilter]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchProducts();
+  }, [page, categoryFilter, hydrated]);
 
   const fetchProducts = async () => {
     setRefreshing(true);

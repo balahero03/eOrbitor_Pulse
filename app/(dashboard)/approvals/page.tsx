@@ -13,6 +13,7 @@ import PageContainer from '@/components/PageContainer';
 import PageHeader from '@/components/PageHeader';
 import { buttonClasses } from '@/components/Button';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 type Status = 'PENDING' | 'APPROVED' | 'REJECTED';
 type Category = 'record' | 'access';
@@ -98,14 +99,33 @@ function ApprovalsContent() {
   // and the request list is admin-scoped — so the Access category is admin-only.
   const canReviewAccess = !!user && ['SUPER_ADMIN', 'ADMIN'].includes(user.role);
 
-  const [category, setCategory] = useState<Category>(() => {
+  const [savedPrefs, setSavedPrefs, prefsHydrated] = useCookieState('eorbitor_approvals_state', {
+    category: 'record' as Category,
+    tab: 'PENDING' as Status,
+  });
+  const [category, setCategoryState] = useState<Category>(() => {
     if (paramCategory === 'access' && canReviewAccess) return 'access';
     return 'record';
   });
-  const [tab, setTab] = useState<Status>(() => {
+  const [tab, setTabState] = useState<Status>(() => {
     if (paramTab && ['PENDING', 'APPROVED', 'REJECTED'].includes(paramTab)) return paramTab;
     return 'PENDING';
   });
+  const setCategory = useCallback((c: Category) => {
+    setCategoryState(c);
+    setSavedPrefs((s) => ({ ...s, category: c }));
+  }, [setSavedPrefs]);
+  const setTab = useCallback((t: Status) => {
+    setTabState(t);
+    setSavedPrefs((s) => ({ ...s, tab: t }));
+  }, [setSavedPrefs]);
+
+  useEffect(() => {
+    if (!prefsHydrated || paramCategory || paramTab) return;
+    if (savedPrefs.category === 'access' && canReviewAccess) setCategoryState('access');
+    else setCategoryState('record');
+    if (['PENDING', 'APPROVED', 'REJECTED'].includes(savedPrefs.tab)) setTabState(savedPrefs.tab);
+  }, [prefsHydrated, paramCategory, paramTab, canReviewAccess]);
 
   // ── Where the highlight comes from ────────────────────────────────────────
   //

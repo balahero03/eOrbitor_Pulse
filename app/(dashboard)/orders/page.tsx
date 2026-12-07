@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { daysOverdue } from '@/lib/paymentTerms';
 import { useRouter } from 'next/navigation';
 import { useDelayedFlag } from '@/lib/hooks/useDelayedFlag';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 import { toFiniteNumber } from '@/lib/money';
 import Link from 'next/link';
 import LiveSearchDropdown, { highlightMatch } from '@/components/LiveSearchDropdown';
@@ -51,19 +52,32 @@ export default function OrdersPage() {
   // reverses the opacity transition before it ever finishes animating, which
   // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
-  const [paymentStatus, setPaymentStatus] = useState('');
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_orders_state', {
+    search: '',
+    status: '',
+    paymentStatus: '',
+    overdueOnly: false,
+    page: 1,
+  });
+  const search = savedState.search;
+  const status = savedState.status;
+  const paymentStatus = savedState.paymentStatus;
   const [showFilters, setShowFilters] = useState(false);
-  // Deep-linked from the overdue digest notification (/orders?overdue=true).
-  const [overdueOnly, setOverdueOnly] = useState(
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('overdue') === 'true'
-  );
+  const urlOverdue = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('overdue') === 'true';
+  const overdueOnly = urlOverdue || savedState.overdueOnly;
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
+  const setStatus = (v: string) => setSavedState((s) => ({ ...s, status: v }));
+  const setPaymentStatus = (v: string) => setSavedState((s) => ({ ...s, paymentStatus: v }));
+  const setOverdueOnly = (v: boolean | ((p: boolean) => boolean)) =>
+    setSavedState((s) => ({ ...s, overdueOnly: typeof v === 'function' ? v(s.overdueOnly) : v }));
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
+  const page = savedState.page;
 
   useEffect(() => {
+    if (!hydrated) return;
     fetchOrders();
-  }, [page, status, paymentStatus, overdueOnly]);
+  }, [page, status, paymentStatus, overdueOnly, hydrated]);
 
   const fetchOrders = async () => {
     setRefreshing(true);

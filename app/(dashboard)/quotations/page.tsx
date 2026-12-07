@@ -7,6 +7,7 @@ import { toFiniteNumber } from '@/lib/money';
 import Link from 'next/link';
 import { QuotationIcon } from '@/components/icons';
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 import LiveSearchDropdown, { highlightMatch } from '@/components/LiveSearchDropdown';
 import { useToast } from '@/components/Toast';
 import PageContainer from '@/components/PageContainer';
@@ -62,9 +63,18 @@ export default function QuotationsPage() {
   // reverses the opacity transition before it ever finishes animating, which
   // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_quotations_state', {
+    page: 1,
+    search: '',
+    status: '',
+  });
+  const page = savedState.page;
+  const search = savedState.search;
+  const status = savedState.status;
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
+  const setStatus = (v: string) => setSavedState((s) => ({ ...s, status: v }));
 
   // Admin-only master switch: when disabled, quotation-creation restrictions
   // (assigned-owner/manager only) are lifted for every user, on every lead.
@@ -106,7 +116,10 @@ export default function QuotationsPage() {
     }
   };
 
-  useEffect(() => { fetchQuotations(); }, [page, status]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchQuotations();
+  }, [page, status, hydrated]);
 
   const fetchQuotations = async () => {
     setRefreshing(true);

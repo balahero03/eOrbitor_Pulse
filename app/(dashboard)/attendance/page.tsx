@@ -24,6 +24,7 @@ import { ActivityIcon, LockIcon, UnlockIcon, WarningIcon, SuccessIcon, ClockIcon
 import { InlineLoader } from '@/components/BrandedLoader';
 import { buttonClasses } from '@/components/Button';
 import SearchableSelect from '@/components/SearchableSelect';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 const ACTIVITY_MODES: Record<string, { label: string }> = {
   MEETING: { label: 'Meeting' },
@@ -630,11 +631,20 @@ export default function AttendancePage() {
   useRequireRole(['SUPER_ADMIN', 'ADMIN', 'BACKEND_TEAM']);
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const nowInit = new Date();
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_attendance_state', {
+    selectedUserId: 'all',
+    year: nowInit.getFullYear(),
+    month: nowInit.getMonth(),
+  });
+  const currentMonth = new Date(savedState.year, savedState.month, 1);
+  const setCurrentMonth = (d: Date) =>
+    setSavedState((s) => ({ ...s, year: d.getFullYear(), month: d.getMonth() }));
+  const selectedUserId = savedState.selectedUserId;
+  const setSelectedUserId = (v: string) => setSavedState((s) => ({ ...s, selectedUserId: v }));
   const [records, setRecords] = useState<DayRecord[]>([]);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [users, setUsers] = useState<any[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState<string>('all');
   const [activityModal, setActivityModal] = useState<DayRecord | null>(null);
   const [currentUser, setCurrentUser] = useState<{ role: string } | null>(null);
   useEffect(() => {
@@ -683,7 +693,10 @@ export default function AttendancePage() {
     }
   };
 
-  useEffect(() => { fetchAttendance(); }, [currentMonth, selectedUserId]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchAttendance();
+  }, [savedState.year, savedState.month, selectedUserId, hydrated]);
 
   // Calendar helpers
   // The calendar's own cells are built from IST calendar dates (toDateStr

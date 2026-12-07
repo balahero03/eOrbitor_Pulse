@@ -13,6 +13,7 @@ import { useToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { buttonClasses } from '@/components/Button';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 interface Announcement {
   id: string;
@@ -44,7 +45,9 @@ export default function AnnouncementsPage() {
   const { mounted: modalMounted, leaving: modalLeaving } = useMountTransition(showModal);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [search, setSearch] = useState('');
+  const [savedState, setSavedState] = useCookieState('eorbitor_announcements_state', { search: '' });
+  const search = savedState.search;
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
 
   const [form, setForm] = useState({
     title: '',

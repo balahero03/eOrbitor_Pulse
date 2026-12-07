@@ -11,6 +11,7 @@ import PageContainer from '@/components/PageContainer';
 import { buttonClasses } from '@/components/Button';
 import PageHeader from '@/components/PageHeader';
 import { InlineLoader } from '@/components/BrandedLoader';
+import { useCookieState } from '@/lib/hooks/useCookieState';
 
 interface FollowUp {
   id: string;
@@ -64,23 +65,39 @@ export default function FollowUpsPage() {
   // reverses the opacity transition before it ever finishes animating, which
   // reads as a one-frame flicker rather than a fade.
   const showRefreshing = useDelayedFlag(refreshing);
-  const [page, setPage] = useState(1);
-  // Global counts for the tab badges — fetched independently of the active
-  // filter so "Today" and "Overdue" always show the true totals (previously
-  // they were derived from the filtered list and changed per tab).
   const [tabCounts, setTabCounts] = useState({ today: 0, overdue: 0 });
 
-  // Filters
-  const [search, setSearch] = useState('');
-  const [type, setType] = useState('');
-  const [status, setStatus] = useState('');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [quickFilter, setQuickFilter] = useState('');
+  // Filters & view state persisted in cookie
+  const [savedState, setSavedState, hydrated] = useCookieState('eorbitor_followups_state', {
+    page: 1,
+    search: '',
+    type: '',
+    status: '',
+    fromDate: '',
+    toDate: '',
+    quickFilter: '',
+    viewMode: 'list' as 'list' | 'calendar',
+  });
+  const page = savedState.page;
+  const search = savedState.search;
+  const type = savedState.type;
+  const status = savedState.status;
+  const fromDate = savedState.fromDate;
+  const toDate = savedState.toDate;
+  const quickFilter = savedState.quickFilter;
+  const viewMode = savedState.viewMode;
+  const setPage = (v: number | ((p: number) => number)) =>
+    setSavedState((s) => ({ ...s, page: typeof v === 'function' ? v(s.page) : v }));
+  const setSearch = (v: string) => setSavedState((s) => ({ ...s, search: v }));
+  const setType = (v: string) => setSavedState((s) => ({ ...s, type: v }));
+  const setStatus = (v: string) => setSavedState((s) => ({ ...s, status: v }));
+  const setFromDate = (v: string) => setSavedState((s) => ({ ...s, fromDate: v }));
+  const setToDate = (v: string) => setSavedState((s) => ({ ...s, toDate: v }));
+  const setQuickFilter = (v: string) => setSavedState((s) => ({ ...s, quickFilter: v }));
+  const setViewMode = (v: 'list' | 'calendar') => setSavedState((s) => ({ ...s, viewMode: v }));
 
   // Calendar
   const [showFilters, setShowFilters] = useState(false);
-  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [calendarMonth, setCalendarMonth] = useState(new Date());
 
   const resetPage = () => setPage(1);
@@ -160,7 +177,10 @@ export default function FollowUpsPage() {
     } catch { } finally { setLoading(false); setRefreshing(false); }
   }, [page, type, status, fromDate, toDate, search]);
 
-  useEffect(() => { fetchFollowUps(); }, [fetchFollowUps]);
+  useEffect(() => {
+    if (!hydrated) return;
+    fetchFollowUps();
+  }, [fetchFollowUps, hydrated]);
 
   const fetchCounts = useCallback(async () => {
     try {
