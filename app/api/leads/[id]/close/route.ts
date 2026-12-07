@@ -172,12 +172,17 @@ export async function POST(
       const accepted =
         chosen ??
         (await prisma.quotation.findFirst({
-          where: { leadId: id, status: 'ACCEPTED' },
+          where: {
+            OR: [{ leadId: id }, { deal: { leadId: id } }],
+            status: 'ACCEPTED',
+          },
           orderBy: { createdAt: 'desc' },
           select: { id: true, totalAmount: true },
         })) ??
         (await prisma.quotation.findFirst({
-          where: { leadId: id },
+          where: {
+            OR: [{ leadId: id }, { deal: { leadId: id } }],
+          },
           orderBy: { createdAt: 'desc' },
           select: { id: true, totalAmount: true },
         }));
@@ -285,6 +290,7 @@ export async function POST(
               closureReason: reasonOfWin || null,
               closureDetails: closureDetails as any,
               linkedCustomerId: customerId,
+              quoteValue: orderTotal,
             } as any,
             include: {
               assignedTo: { select: { firstName: true, lastName: true } },

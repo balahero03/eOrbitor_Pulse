@@ -3,6 +3,7 @@ import { sanitizeSearch } from '@/lib/queryFilters';
 import { prisma } from '@/lib/prisma';
 import { parsePagination, paginationMeta } from '@/lib/pagination';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
+import { resolveQuoteValuesForLeads } from '@/lib/leadQuoteValue';
 
 export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   const { searchParams } = new URL(req.url);
@@ -12,7 +13,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   // `deletedAt: null` matters as much as the scoping below: this route filtered
   // on status alone, so a lead that had been deleted still came back here and
   // reappeared on the Customers page after being removed everywhere else.
-  const where: any = { status: 'ORDER', deletedAt: null };
+  const where: any = { status: { in: ['WON', 'ORDER'] }, deletedAt: null };
 
   // Role-based data scoping — the same rule as /api/leads and /api/leads/closed,
   // which this route never had. Without it every signed-in user, including the
@@ -66,8 +67,10 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     prisma.lead.count({ where }),
   ]);
 
+  const quoteValueMap = await resolveQuoteValuesForLeads(leads.map((l) => l.id));
   const customersWithGst = leads.map(({ linkedCustomer, ...lead }) => ({
     ...lead,
+    quoteValue: quoteValueMap.get(lead.id) ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
     gstNumber: linkedCustomer?.gstNumber || '',
   }));
 

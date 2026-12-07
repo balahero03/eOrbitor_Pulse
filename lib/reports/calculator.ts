@@ -155,7 +155,7 @@ export class ReportCalculator {
 
   async getLeadMetrics(userId: string, dateRange: DateRange) {
     const { startDate, endDate } = dateRange;
-    const base = { assignedToId: userId };
+    const base = { assignedToId: userId, deletedAt: null };
     const createdInRange = { createdAt: { gte: startDate, lte: endDate } };
     const closedInRange = { closedAt: { gte: startDate, lte: endDate } };
 
@@ -188,56 +188,42 @@ export class ReportCalculator {
     const { startDate, endDate } = dateRange;
     const closedInRange = { closedAt: { gte: startDate, lte: endDate } };
 
-    const [wonAgg, pipelineAgg, wonLeads] = await Promise.all([
-      prisma.lead.aggregate({
-        where: { assignedToId: userId, ...closedInRange, status: { in: [...WON_STATUSES] } },
-        _sum: { quoteValue: true },
-        _avg: { quoteValue: true },
-      }),
+    const [pipelineAgg, wonLeads] = await Promise.all([
       prisma.deal.aggregate({
         where: { assignedToId: userId, createdAt: { gte: startDate, lte: endDate } },
         _sum: { dealValue: true },
       }),
       prisma.lead.findMany({
-        where: { assignedToId: userId, ...closedInRange, status: { in: [...WON_STATUSES] } },
-        select: { closedAt: true, quoteValue: true, source: true },
+        where: { assignedToId: userId, deletedAt: null, ...closedInRange, status: { in: [...WON_STATUSES] } },
+        select: { id: true, closedAt: true, quoteValue: true, source: true },
       }),
     ]);
 
+    const quoteMap = await resolveQuoteValuesForLeads(wonLeads.map((l) => l.id));
+    let total = 0;
+
     // Aggregate revenue by month.
-    //
-    // Bucketed on a sortable 'YYYY-MM' key rather than on the display label,
-    // and emitted in that order. The label ("May 26") does not sort
-    // chronologically, and the query has no ORDER BY, so the buckets came out
-    // in whatever order Postgres returned the rows. On real data this produced
-    // May, Jun, Apr, Jul — which the report page feeds straight into a
-    // Recharts LineChart as "Revenue Trend", drawing a zigzag back through
-    // time, and which the Excel export wrote out in the same wrong order.
-    //
-    // Bucketed in IST, too. The month came from the server's local timezone,
-    // so on a UTC host a deal closed just after midnight IST on the 1st was
-    // counted against the previous month.
     const monthMap: Record<string, { label: string; revenue: number }> = {};
+    const sourceMap: Record<string, number> = {};
     for (const lead of wonLeads) {
+      const val = quoteMap.get(lead.id) ?? toNumber(lead.quoteValue);
+      total += val;
+      sourceMap[lead.source] = (sourceMap[lead.source] || 0) + val;
       if (!lead.closedAt) continue;
       const key = istDateString(lead.closedAt).slice(0, 7);
       const label = lead.closedAt.toLocaleDateString('en-IN', {
         month: 'short', year: '2-digit', timeZone: 'Asia/Kolkata',
       });
       const bucket = monthMap[key] ?? (monthMap[key] = { label, revenue: 0 });
-      bucket.revenue += toNumber(lead.quoteValue);
+      bucket.revenue += val;
     }
 
-    // Aggregate revenue by source
-    const sourceMap: Record<string, number> = {};
-    for (const lead of wonLeads) {
-      sourceMap[lead.source] = (sourceMap[lead.source] || 0) + toNumber(lead.quoteValue);
-    }
+    const average = wonLeads.length > 0 ? Math.round(total / wonLeads.length) : 0;
 
     return {
-      total: toNumber(wonAgg._sum.quoteValue),
+      total,
       pipeline: toNumber(pipelineAgg._sum.dealValue),
-      average: toNumber(wonAgg._avg.quoteValue),
+      average,
       byMonth: Object.entries(monthMap)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([, bucket]) => ({ month: bucket.label, revenue: bucket.revenue })),
@@ -252,19 +238,20 @@ export class ReportCalculator {
     const [allBySource, wonBySource, leadMetrics] = await Promise.all([
       prisma.lead.groupBy({
         by: ['source'],
-        where: { assignedToId: userId, ...createdInRange },
+        where: { assignedToId: userId, deletedAt: null, ...createdInRange },
         _count: true,
       }),
       prisma.lead.groupBy({
         by: ['source'],
-        where: { assignedToId: userId, ...createdInRange, status: { in: [...WON_STATUSES] } },
+        where: { assignedToId: userId, deletedAt: null, ...createdInRange, status: { in: [...WON_STATUSES] } },
         _count: true,
       }),
       this.getLeadMetrics(userId, dateRange),
     ]);
 
     const winRate = leadMetrics.closed > 0 ? (leadMetrics.converted / leadMetrics.closed) * 100 : 0;
-    const conversionRate = leadMetrics.total > 0 ? (leadMetrics.converted / leadMetrics.total) * 100 : 0;
+    const wonInCohort = wonBySource.reduce((sum, w) => sum + w._count, 0);
+    const conversionRate = leadMetrics.total > 0 ? (wonInCohort / leadMetrics.total) * 100 : 0;
 
     const bySource: Record<string, { total: number; won: number; rate: number }> = {};
     for (const row of allBySource) {
@@ -331,6 +318,7 @@ export class ReportCalculator {
     const closedLeads = await prisma.lead.findMany({
       where: {
         assignedToId: userId,
+        deletedAt: null,
         closedAt: { gte: dateRange.startDate, lte: dateRange.endDate },
         status: { in: [...CLOSED_STATUSES] },
       },
@@ -354,21 +342,25 @@ export class ReportCalculator {
     const deals = await prisma.lead.findMany({
       where: {
         assignedToId: userId,
+        deletedAt: null,
         closedAt: { gte: dateRange.startDate, lte: dateRange.endDate },
         status: { in: [...WON_STATUSES] },
       },
       select: { id: true, name: true, company: true, quoteValue: true, closedAt: true, status: true },
-      orderBy: { quoteValue: 'desc' },
-      take: limit,
     });
 
-    return deals.map(d => ({
-      id: d.id,
-      dealName: `${d.company} — ${d.name}`,
-      value: toNumber(d.quoteValue),
-      closedDate: d.closedAt?.toLocaleDateString('en-IN') ?? 'N/A',
-      status: d.status,
-    }));
+    const quoteMap = await resolveQuoteValuesForLeads(deals.map((d) => d.id));
+
+    return deals
+      .map((d) => ({
+        id: d.id,
+        dealName: `${d.company} — ${d.name}`,
+        value: quoteMap.get(d.id) ?? toNumber(d.quoteValue),
+        closedDate: d.closedAt?.toLocaleDateString('en-IN') ?? 'N/A',
+        status: d.status,
+      }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, limit);
   }
 
   async getPerformanceScore(userId: string, dateRange: DateRange) {
@@ -559,11 +551,14 @@ export class ReportCalculator {
     const lostLeads = await prisma.lead.findMany({
       where: {
         assignedToId: userId,
+        deletedAt: null,
         closedAt: { gte: startDate, lte: endDate },
         status: { in: ['LOST', 'DROPPED'] },
       },
-      select: { status: true, closureReason: true, quoteValue: true },
+      select: { id: true, status: true, closureReason: true, quoteValue: true },
     });
+
+    const quoteMap = await resolveQuoteValuesForLeads(lostLeads.map((l) => l.id));
 
     const reasonMap: Record<string, { count: number; lostValue: number }> = {};
     let lostCount = 0;
@@ -571,7 +566,7 @@ export class ReportCalculator {
     let lostValue = 0;
     for (const l of lostLeads) {
       if (l.status === 'LOST') lostCount++; else droppedCount++;
-      const val = toNumber(l.quoteValue);
+      const val = quoteMap.get(l.id) ?? toNumber(l.quoteValue);
       lostValue += val;
       const reason = l.closureReason?.trim() || 'Unspecified';
       if (!reasonMap[reason]) reasonMap[reason] = { count: 0, lostValue: 0 };
@@ -686,7 +681,7 @@ export class ReportCalculator {
           failed: own.failure,
           active: own.active,
           totalLeadValue: own.totalValue,
-          revenue: Math.max(revenueM.total, own.successValue),
+          revenue: revenueM.total,
           avgDealValue: revenueM.average,
           winRate: own.success + own.failure > 0 ? Math.round((own.success / (own.success + own.failure)) * 1000) / 10 : conversionM.winRate,
           activities: activitiesM.total,

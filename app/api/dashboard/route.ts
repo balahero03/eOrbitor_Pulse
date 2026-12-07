@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { LeadStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { istToday, startOfIstDay, endOfIstDay } from '@/lib/istDate';
+import { resolveQuoteValuesForLeads } from '@/lib/leadQuoteValue';
 
 /**
  * "Won this month", measured the way the reports engine measures it.
@@ -19,7 +21,7 @@ function wonThisMonthWhere(scope: Record<string, unknown>) {
   const monthStart = startOfIstDay(`${istToday().slice(0, 7)}-01`);
   return {
     ...scope,
-    status: 'WON' as const,
+    status: { in: [LeadStatus.WON, LeadStatus.ORDER] },
     deletedAt: null,
     closedAt: { gte: monthStart },
   };
@@ -171,6 +173,12 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     ]);
     const pendingActivities = formatPendingActivities(pendingFollowUps, pendingTasks);
 
+    const recentLeadQuoteMap = await resolveQuoteValuesForLeads(recentLeads.map((l) => l.id));
+    const enrichedRecentLeads = recentLeads.map((l) => ({
+      ...l,
+      quoteValue: recentLeadQuoteMap.get(l.id) ?? (l.quoteValue !== null && l.quoteValue !== undefined ? Number(l.quoteValue) : null),
+    }));
+
     return NextResponse.json({
       role: 'ON_FIELD_TEAM',
       needsRecoveryEmail,
@@ -180,7 +188,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
         followUpsToday: followUpsToday.length, overdueFollowUps: overdueFollowUps.length, wonThisMonth,
         pendingActivities: pendingActivities.length,
       },
-      followUpsToday, overdueFollowUps, tasksToday, recentLeads, upcomingFollowUps, leadsByStatus,
+      followUpsToday, overdueFollowUps, tasksToday, recentLeads: enrichedRecentLeads, upcomingFollowUps, leadsByStatus,
       pendingActivities,
       announcements,
     });
@@ -306,9 +314,14 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   }
 
   // ── ADMIN / SUPER_ADMIN: org-level KPIs ─────────────────────────────
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const todayStr = istToday();
+  const today = startOfIstDay(todayStr);
+  const year = Number(todayStr.slice(0, 4));
+  const month = Number(todayStr.slice(5, 7));
+  const monthStart = startOfIstDay(`${todayStr.slice(0, 7)}-01`);
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const lastMonthStart = startOfIstDay(`${prevYear}-${String(prevMonth).padStart(2, '0')}-01`);
 
   const [
     totalLeads, totalCustomers, activeDeals, overdueTasks,
@@ -318,7 +331,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     prisma.lead.count({ where: { deletedAt: null } }),
     prisma.customer.count({ where: { deletedAt: null } }),
     prisma.deal.count({ where: { stage: { notIn: ['CLOSURE', 'ONGOING'] } } }),
-    prisma.task.count({ where: { status: { not: 'COMPLETED' }, dueDate: { lt: now } } }),
+    prisma.task.count({ where: { status: { not: 'COMPLETED' }, dueDate: { lt: today } } }),
     prisma.approvalRequest.count({ where: { status: 'PENDING' } }),
     prisma.user.count({ where: { isActive: true } }),
     prisma.order.aggregate({ where: { paymentStatus: 'COMPLETED', deletedAt: null, createdAt: { gte: monthStart } }, _sum: { totalAmount: true } }),
