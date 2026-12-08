@@ -6,24 +6,10 @@ import { NotFoundError, ForbiddenError, ValidationError } from '@/lib/errors';
 import { parseMoneyField } from '@/lib/money';
 import { assertAssignableUsers } from '@/lib/userRefs';
 import { resolveQuoteValuesForLeads, resolveFirstQuoteDatesForLeads } from '@/lib/leadQuoteValue';
+import { isLeadInScope } from '@/lib/leadScope';
 
-async function getTeamIds(managerId: string): Promise<string[]> {
-  const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
-  return [managerId, ...team.map((u) => u.id)];
-}
-
-// Whether `user` may view or act on a lead assigned to `assignedToId`, using
-// the same role-scoping rule as the leads list route: on-field sees only
-// their own, backend sees self + their reports, admins see everything.
-async function inScope(user: AuthUser, assignedToId: string | null): Promise<boolean> {
-  if (['SUPER_ADMIN', 'ADMIN'].includes(user.role)) return true;
-  if (user.role === 'ON_FIELD_TEAM') return assignedToId === user.id;
-  if (user.role === 'BACKEND_TEAM') {
-    if (!assignedToId) return false;
-    const teamIds = await getTeamIds(user.id);
-    return teamIds.includes(assignedToId);
-  }
-  return false;
+async function inScope(user: AuthUser, leadId: string, assignedToId: string | null): Promise<boolean> {
+  return isLeadInScope(user, leadId, assignedToId);
 }
 
 export const GET = withAuth(async (_req: NextRequest, user: AuthUser) => {
@@ -46,11 +32,18 @@ export const GET = withAuth(async (_req: NextRequest, user: AuthUser) => {
           actedBy: { select: { id: true, firstName: true, lastName: true } },
         },
       },
+      collaborators: {
+        orderBy: { createdAt: 'asc' },
+        include: {
+          user: { select: { id: true, firstName: true, lastName: true, email: true, role: true } },
+          addedBy: { select: { id: true, firstName: true, lastName: true } },
+        },
+      },
     },
   });
 
   if (!lead || lead.deletedAt) throw new NotFoundError('Lead');
-  if (!(await inScope(user, lead.assignedToId))) throw new ForbiddenError();
+  if (!(await inScope(user, lead.id, lead.assignedToId))) throw new ForbiddenError();
 
   let presalesUsers: any[] = [];
   if (lead.presalesIds && lead.presalesIds.length > 0) {
@@ -97,7 +90,7 @@ export const PATCH = withAuth(async (req: NextRequest, user: AuthUser) => {
     select: { status: true, heldFromStatus: true, assignedToId: true, deletedAt: true, closedAt: true },
   });
   if (!existingLead || (existingLead.deletedAt && !['SUPER_ADMIN', 'ADMIN'].includes(user.role))) throw new NotFoundError('Lead');
-  if (!(await inScope(user, existingLead.assignedToId))) throw new ForbiddenError();
+  if (!(await inScope(user, id, existingLead.assignedToId))) throw new ForbiddenError();
 
   const body = await req.json();
   const {
@@ -259,7 +252,7 @@ export const DELETE = withAuth(async (req: NextRequest, user: AuthUser) => {
     select: { assignedToId: true, deletedAt: true, name: true },
   });
   if (!lead || lead.deletedAt) throw new NotFoundError('Lead');
-  if (!(await inScope(user, lead.assignedToId))) throw new ForbiddenError();
+  if (!(await inScope(user, id, lead.assignedToId))) throw new ForbiddenError();
 
   const body = await req.json().catch(() => ({}));
   const { reason } = body;

@@ -64,6 +64,9 @@ interface PersonalReport {
         company: string;
         ownerId: string;
         ownerName: string;
+        roleOnLead?: 'Owner' | 'Collaborator' | 'Quote Contributor';
+        collaboratorNames?: string[];
+        quotesByUser?: number;
         source: string;
         status: string;
         outcome: 'SUCCESS' | 'FAILURE' | 'ACTIVE';
@@ -381,6 +384,7 @@ function LeadsBreakdownSection({ leadDetails, showOwner = false }: { leadDetails
                 <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Opportunity</th>
                 <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Company</th>
                 {showOwner && <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Owner</th>}
+                {!showOwner && <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Role</th>}
                 <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Status</th>
                 <th className="text-left py-2 px-3 text-xs font-semibold text-gray-500">Outcome</th>
                 <th className="text-right py-2 px-3 text-xs font-semibold text-gray-500">Quote Value</th>
@@ -395,7 +399,27 @@ function LeadsBreakdownSection({ leadDetails, showOwner = false }: { leadDetails
                     <a href={`/leads/${lead.id}`} className="hover:underline">{lead.name}</a>
                   </td>
                   <td className="py-2.5 px-3 text-gray-600">{lead.company}</td>
-                  {showOwner && <td className="py-2.5 px-3 text-gray-600 text-xs">{lead.ownerName}</td>}
+                  {showOwner && (
+                    <td className="py-2.5 px-3 text-gray-600 text-xs">
+                      <div>{lead.ownerName}</div>
+                      {lead.collaboratorNames && lead.collaboratorNames.length > 0 && (
+                        <div className="text-[11px] text-gray-400">+{lead.collaboratorNames.join(', ')}</div>
+                      )}
+                    </td>
+                  )}
+                  {!showOwner && (
+                    <td className="py-2.5 px-3 text-xs">
+                      <span className={`inline-block px-2 py-0.5 rounded-full font-medium ${
+                        lead.roleOnLead === 'Collaborator'
+                          ? 'bg-purple-100 text-purple-700'
+                          : lead.roleOnLead === 'Quote Contributor'
+                            ? 'bg-amber-100 text-amber-700'
+                            : 'bg-gray-100 text-gray-700'
+                      }`}>
+                        {lead.roleOnLead || 'Owner'}
+                      </span>
+                    </td>
+                  )}
                   <td className="py-2.5 px-3 text-xs text-gray-600">{lead.status.replace('_', ' ')}</td>
                   <td className="py-2.5 px-3">
                     <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full border font-semibold ${OUTCOME_BADGE[lead.outcome]}`}>

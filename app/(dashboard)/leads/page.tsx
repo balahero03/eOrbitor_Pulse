@@ -30,6 +30,8 @@ interface Lead {
   remarks?: string;
   assignedTo: { firstName: string; lastName: string };
   broughtBy?: { firstName: string; lastName: string };
+  isCollaborator?: boolean;
+  collaboratorCount?: number;
   linkedCustomer?: { id: string; companyName: string };
   createdAt: string;
   updatedAt: string;
@@ -744,7 +746,14 @@ export default function LeadsPage() {
                         {lead.leadNumber || lead.quoteNo || '—'}
                       </td>
                       <td className="px-4 py-3 font-medium text-blue-700 hover:underline">
-                        {lead.name}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{lead.name}</span>
+                          {lead.isCollaborator && (
+                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 border border-purple-200 font-semibold no-underline">
+                              Collaborator
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-gray-600">
                         <div className="flex flex-col gap-0.5">

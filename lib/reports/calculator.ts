@@ -21,6 +21,10 @@ export interface LeadDetailItem {
   company: string;
   ownerId: string;
   ownerName: string;
+  roleOnLead: 'Owner' | 'Collaborator' | 'Quote Contributor';
+  collaboratorNames: string[];
+  quotesByUser: number;
+  participantIds: string[];
   source: string;
   status: string;
   outcome: LeadOutcome;
@@ -61,11 +65,38 @@ export class ReportCalculator {
       };
     }
 
+    // Find leads where any of `ids` created a quotation (either directly via leadId or via deal.leadId)
+    const userQuotes = await prisma.quotation.findMany({
+      where: {
+        createdById: { in: ids },
+        OR: [{ leadId: { not: null } }, { deal: { leadId: { not: null } } }],
+      },
+      select: {
+        leadId: true,
+        createdById: true,
+        deal: { select: { leadId: true } },
+      },
+    });
+
+    const quoteCreatorsByLead = new Map<string, string[]>();
+    for (const q of userQuotes) {
+      const lid = q.leadId ?? q.deal?.leadId;
+      if (!lid) continue;
+      const list = quoteCreatorsByLead.get(lid) ?? [];
+      list.push(q.createdById);
+      quoteCreatorsByLead.set(lid, list);
+    }
+    const quotedLeadIds = Array.from(quoteCreatorsByLead.keys());
+
     const leads = await prisma.lead.findMany({
       where: {
-        assignedToId: { in: ids },
         deletedAt: null,
         createdAt: { gte: dateRange.startDate, lte: dateRange.endDate },
+        OR: [
+          { assignedToId: { in: ids } },
+          { collaborators: { some: { userId: { in: ids } } } },
+          ...(quotedLeadIds.length > 0 ? [{ id: { in: quotedLeadIds } }] : []),
+        ],
       },
       select: {
         id: true,
@@ -80,6 +111,12 @@ export class ReportCalculator {
         closedAt: true,
         assignedToId: true,
         assignedTo: { select: { firstName: true, lastName: true } },
+        collaborators: {
+          select: {
+            userId: true,
+            user: { select: { firstName: true, lastName: true } },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -94,6 +131,7 @@ export class ReportCalculator {
     let failureValue = 0;
     let activeValue = 0;
 
+    const idSet = new Set(ids);
     const items: LeadDetailItem[] = leads.map((lead) => {
       const value = quoteMap.get(lead.id) ?? toNumber(lead.quoteValue);
       const outcome: LeadOutcome = (WON_STATUSES as readonly string[]).includes(lead.status)
@@ -118,6 +156,24 @@ export class ReportCalculator {
         ? `${lead.assignedTo.firstName} ${lead.assignedTo.lastName || ''}`.trim()
         : 'Unassigned';
 
+      const collabUserIds = lead.collaborators.map((c) => c.userId);
+      const collaboratorNames = lead.collaborators.map((c) =>
+        `${c.user.firstName} ${c.user.lastName || ''}`.trim()
+      );
+      const quoteCreators = quoteCreatorsByLead.get(lead.id) ?? [];
+
+      const roleOnLead: 'Owner' | 'Collaborator' | 'Quote Contributor' = idSet.has(lead.assignedToId)
+        ? 'Owner'
+        : collabUserIds.some((cid) => idSet.has(cid))
+          ? 'Collaborator'
+          : 'Quote Contributor';
+
+      const participantIds = Array.from(new Set([
+        lead.assignedToId,
+        ...collabUserIds,
+        ...quoteCreators,
+      ].filter(Boolean)));
+
       return {
         id: lead.id,
         leadNumber: lead.leadNumber || lead.quoteNo || '—',
@@ -125,6 +181,10 @@ export class ReportCalculator {
         company: lead.company,
         ownerId: lead.assignedToId,
         ownerName,
+        roleOnLead,
+        collaboratorNames,
+        quotesByUser: quoteCreators.length,
+        participantIds,
         source: lead.source,
         status: lead.status,
         outcome,
@@ -646,20 +706,23 @@ export class ReportCalculator {
     }
 
     const teamLeadDetails = await this.getLeadDetails(teamMembers.map((m) => m.id), dateRange);
-    const byOwner = new Map<string, { total: number; success: number; failure: number; active: number; totalValue: number; successValue: number }>();
+    const byParticipant = new Map<string, { total: number; success: number; failure: number; active: number; totalValue: number; successValue: number }>();
     for (const item of teamLeadDetails.items) {
-      const bucket = byOwner.get(item.ownerId) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
-      bucket.total++;
-      bucket.totalValue += item.value;
-      if (item.outcome === 'SUCCESS') {
-        bucket.success++;
-        bucket.successValue += item.value;
-      } else if (item.outcome === 'FAILURE') {
-        bucket.failure++;
-      } else {
-        bucket.active++;
+      const participants = item.participantIds?.length ? item.participantIds : [item.ownerId];
+      for (const pid of participants) {
+        const bucket = byParticipant.get(pid) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
+        bucket.total++;
+        bucket.totalValue += item.value;
+        if (item.outcome === 'SUCCESS') {
+          bucket.success++;
+          bucket.successValue += item.value;
+        } else if (item.outcome === 'FAILURE') {
+          bucket.failure++;
+        } else {
+          bucket.active++;
+        }
+        byParticipant.set(pid, bucket);
       }
-      byOwner.set(item.ownerId, bucket);
     }
 
     const memberMetrics = await Promise.all(
@@ -671,7 +734,7 @@ export class ReportCalculator {
           this.getActivityMetrics(member.id, dateRange),
           this.getDailyActivityMetrics(member.id, dateRange),
         ]);
-        const own = byOwner.get(member.id) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
+        const own = byParticipant.get(member.id) ?? { total: 0, success: 0, failure: 0, active: 0, totalValue: 0, successValue: 0 };
         return {
           userId: member.id,
           name: `${member.firstName} ${member.lastName}`,

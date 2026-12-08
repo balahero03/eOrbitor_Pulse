@@ -8,6 +8,7 @@ import { leadQuoteNumber } from '@/lib/leadNumber';
 import { ForbiddenError, ValidationError } from '@/lib/errors';
 import { parseMoneyInput } from '@/lib/money';
 import { syncLeadQuoteValue } from '@/lib/leadQuoteValue';
+import { isLeadInScope } from '@/lib/leadScope';
 
 const MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'BACKEND_TEAM'];
 
@@ -57,7 +58,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
         pagination: { page, limit, total: 0, pages: 0 },
       });
     }
-    if (!(await canAccessLead(user, lead.assignedToId))) {
+    if (!(await isLeadInScope(user, leadId, lead.assignedToId))) {
       throw new ForbiddenError('You do not have access to this lead.');
     }
 
@@ -146,8 +147,11 @@ export const POST = withAuth(async (req: NextRequest, user: AuthUser) => {
   if (!MANAGER_ROLES.includes(user.role)) {
     const policy = await prisma.quotationPolicy.findUnique({ where: { id: 'singleton' } });
     if (!policy?.restrictionsDisabled) {
-      if (!resolvedLead || resolvedLead.assignedToId !== user.id) {
-        throw new ForbiddenError('You can only create quotations for leads assigned to you.');
+      const allowed = resolvedLead
+        ? await isLeadInScope(user, resolvedLead.id, resolvedLead.assignedToId)
+        : false;
+      if (!allowed) {
+        throw new ForbiddenError('You can only create quotations for leads assigned to you or shared with you.');
       }
     }
   }

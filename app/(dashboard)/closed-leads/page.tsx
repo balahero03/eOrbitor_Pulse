@@ -372,7 +372,16 @@ export default function ClosedLeadsPage() {
                             <span className="text-gray-300">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5 font-medium text-gray-900">{lead.name}</td>
+                        <td className="px-4 py-3.5 font-medium text-gray-900">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{lead.name}</span>
+                            {lead.isCollaborator && (
+                              <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 border border-purple-200 font-semibold">
+                                Collaborator
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-3.5 text-gray-600">{lead.company}</td>
                         <td className="px-4 py-3.5">
                           <span className={`inline-flex items-center text-xs px-2.5 py-1 rounded-full border font-medium ${meta.style}`}>

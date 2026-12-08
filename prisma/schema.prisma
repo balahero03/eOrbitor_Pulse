@@ -51,6 +51,8 @@ model User {
   followUps          FollowUp[]
   leads              Lead[]            @relation("LeadAssignedTo")
   broughtLeads       Lead[]            @relation("LeadBroughtBy")
+  collaboratedLeads  LeadCollaborator[] @relation("LeadCollaboratorUser")
+  collaboratorsAdded LeadCollaborator[] @relation("LeadCollaboratorAddedBy")
   notifications      Notification[]
   quotations         Quotation[]
   assignedTasks      Task[]            @relation("assignedTo")
@@ -184,6 +186,7 @@ model Lead {
   activityLogs       ActivityLog[]
   approvalRequests   ApprovalRequest[]
   transfers          LeadTransfer[]
+  collaborators      LeadCollaborator[]
   deals              Deal[]
   followUps          FollowUp[]
   assignedTo         User              @relation("LeadAssignedTo", fields: [assignedToId], references: [id])
@@ -623,6 +626,22 @@ model LeadTransfer {
 
   @@index([leadId])
   @@index([createdAt])
+}
+
+model LeadCollaborator {
+  id        String   @id @default(cuid())
+  leadId    String
+  userId    String
+  addedById String
+  createdAt DateTime @default(now())
+
+  lead    Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user    User @relation("LeadCollaboratorUser", fields: [userId], references: [id], onDelete: Cascade)
+  addedBy User @relation("LeadCollaboratorAddedBy", fields: [addedById], references: [id])
+
+  @@unique([leadId, userId])
+  @@index([userId])
+  @@index([leadId])
 }
 
 model DailyActivity {

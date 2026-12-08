@@ -53,6 +53,13 @@ interface PendingTransfer {
   targetUser?: PersonRef | null;
 }
 
+interface LeadCollaboratorRecord {
+  id: string;
+  createdAt: string;
+  user: { id: string; firstName: string; lastName: string; email?: string; role?: string };
+  addedBy?: { id: string; firstName: string; lastName: string };
+}
+
 interface LeadDetail {
   id: string;
   name: string;
@@ -80,6 +87,7 @@ interface LeadDetail {
   presalesUsers?: Array<{ id: string; firstName: string; lastName: string }>;
   assignedTo: { id: string; firstName: string; lastName: string };
   broughtBy?: { id: string; firstName: string; lastName: string };
+  collaborators?: LeadCollaboratorRecord[];
   transfers?: LeadTransferRecord[];
   pendingTransfer?: PendingTransfer | null;
   linkedCustomerId?: string;
@@ -2369,6 +2377,11 @@ export default function LeadDetailPage() {
   const [teamSearch, setTeamSearch] = useState('');
 
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [showAddPeopleModal, setShowAddPeopleModal] = useState(false);
+  const [selectedPeopleIds, setSelectedPeopleIds] = useState<string[]>([]);
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [addingPeople, setAddingPeople] = useState(false);
+  const [removingCollabId, setRemovingCollabId] = useState<string | null>(null);
   const [transferTo, setTransferTo] = useState('');
   const [transferReason, setTransferReason] = useState('');
   const [transferring, setTransferring] = useState(false);
@@ -2426,12 +2439,72 @@ export default function LeadDetailPage() {
     }
   };
 
+  const isCollaborator = !!(currentUser && lead?.collaborators?.some(c => c.user.id === currentUser.id));
   const canEdit = !!(currentUser && (
     ['SUPER_ADMIN', 'ADMIN', 'BACKEND_TEAM'].includes(currentUser.role) ||
-    lead?.assignedTo?.id === currentUser.id
+    lead?.assignedTo?.id === currentUser.id ||
+    isCollaborator
+  ));
+  // Only the lead manager (owner/creator) or admin can add/remove collaborators
+  const canManagePeople = !!(currentUser && (
+    ['SUPER_ADMIN', 'ADMIN'].includes(currentUser.role) ||
+    lead?.assignedTo?.id === currentUser.id ||
+    lead?.broughtBy?.id === currentUser.id
   ));
   // Only managers/admins can open the Edit Details panel
   const canEditDetails = !!(currentUser && ['SUPER_ADMIN', 'ADMIN', 'BACKEND_TEAM'].includes(currentUser.role));
+
+  const handleAddPeople = async () => {
+    if (selectedPeopleIds.length === 0) {
+      toast.warning('Select at least one person to add.');
+      return;
+    }
+    setAddingPeople(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/leads/${id}/collaborators`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ userIds: selectedPeopleIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.message || 'Failed to add people');
+        return;
+      }
+      setLead(prev => prev ? { ...prev, collaborators: data.collaborators } : prev);
+      setShowAddPeopleModal(false);
+      setSelectedPeopleIds([]);
+      setPeopleSearch('');
+      toast.success('People added to this lead.');
+    } catch {
+      toast.error('Failed to add people.');
+    } finally {
+      setAddingPeople(false);
+    }
+  };
+
+  const handleRemoveCollaborator = async (userId: string) => {
+    setRemovingCollabId(userId);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/leads/${id}/collaborators?userId=${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.message || 'Failed to remove person');
+        return;
+      }
+      setLead(prev => prev ? { ...prev, collaborators: data.collaborators } : prev);
+      toast.success('Collaborator removed.');
+    } catch {
+      toast.error('Failed to remove collaborator.');
+    } finally {
+      setRemovingCollabId(null);
+    }
+  };
 
   // SPANCO stage order for reversal checks
   const STAGE_ORDER = ['SUSPECT', 'PROSPECT', 'PROPOSAL', 'NEGOTIATION', 'CLOSURE'];
@@ -3351,18 +3424,24 @@ export default function LeadDetailPage() {
             <div className="bg-white rounded-xl border p-3.5 sm:p-5 shadow-sm">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="text-sm font-semibold text-gray-600">People</h3>
-                {/* Transfer is offered to anyone who can act on the lead. What
-                    the button *does* differs by role, so the label says which
-                    outcome to expect rather than implying instant reassignment
-                    for everyone. */}
-                {canEdit && !isClosed && !lead.pendingTransfer && (
-                  <button
-                    onClick={() => { setTransferTo(''); setTransferReason(''); setShowTransferModal(true); }}
-                    className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline whitespace-nowrap"
-                  >
-                    {isAdminUser ? 'Transfer' : 'Request transfer'}
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  {canManagePeople && !isClosed && (
+                    <button
+                      onClick={() => { setSelectedPeopleIds([]); setPeopleSearch(''); setShowAddPeopleModal(true); }}
+                      className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 hover:underline whitespace-nowrap"
+                    >
+                      + Add People
+                    </button>
+                  )}
+                  {canEdit && !isClosed && !lead.pendingTransfer && (
+                    <button
+                      onClick={() => { setTransferTo(''); setTransferReason(''); setShowTransferModal(true); }}
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                    >
+                      {isAdminUser ? 'Transfer' : 'Request transfer'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="space-y-3">
                 <div>
@@ -3439,6 +3518,51 @@ export default function LeadDetailPage() {
                       </div>
                       <span className="text-sm font-medium">{lead.broughtBy.firstName} {lead.broughtBy.lastName}</span>
                     </div>
+                  </div>
+                )}
+
+                {/* Collaborators added by the lead manager */}
+                {((lead.collaborators && lead.collaborators.length > 0) || canManagePeople) && (
+                  <div className="border-t border-gray-100 pt-3">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <p className="text-xs text-gray-400 uppercase">Collaborators</p>
+                      {lead.collaborators && lead.collaborators.length > 0 && (
+                        <span className="text-[11px] font-semibold text-gray-400">{lead.collaborators.length}</span>
+                      )}
+                    </div>
+                    {lead.collaborators && lead.collaborators.length > 0 ? (
+                      <div className="space-y-2">
+                        {lead.collaborators.map((c) => (
+                          <div key={c.id} className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-6 h-6 bg-purple-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0">
+                                {c.user.firstName.charAt(0)}{c.user.lastName?.charAt(0) || ''}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-gray-800 truncate">
+                                  {c.user.firstName} {c.user.lastName}
+                                </p>
+                                {c.user.role && (
+                                  <p className="text-[10px] text-gray-400">{c.user.role.replace(/_/g, ' ')}</p>
+                                )}
+                              </div>
+                            </div>
+                            {canManagePeople && !isClosed && (
+                              <button
+                                onClick={() => handleRemoveCollaborator(c.user.id)}
+                                disabled={removingCollabId === c.user.id}
+                                title="Remove collaborator"
+                                className="text-xs text-gray-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 disabled:opacity-40"
+                              >
+                                {removingCollabId === c.user.id ? '…' : '×'}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-gray-400 italic">No collaborators added yet</p>
+                    )}
                   </div>
                 )}
 
@@ -4402,6 +4526,74 @@ export default function LeadDetailPage() {
                 className="flex-1 py-2 bg-red-600 text-white rounded-lg text-sm disabled:opacity-50 hover:bg-red-700"
               >
                 {deleting ? (isAdminUser ? 'Deleting…' : 'Submitting…') : (isAdminUser ? 'Delete' : 'Submit for Approval')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAddPeopleModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 animate-fade-in">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 w-full max-w-md shadow-xl max-h-[90vh] flex flex-col animate-slide-up sm:animate-scale-in">
+            <h2 className="text-lg font-bold text-gray-900 mb-1">Add People to Lead</h2>
+            <p className="text-xs text-gray-500 mb-3">
+              Added team members can view this lead, log follow-ups, and create quotations. Their work and quotes will reflect in reports.
+            </p>
+            <input
+              type="text"
+              value={peopleSearch}
+              onChange={(e) => setPeopleSearch(e.target.value)}
+              placeholder="Search team members…"
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="flex-1 overflow-y-auto border border-gray-100 rounded-lg divide-y divide-gray-100 max-h-60">
+              {users
+                .filter((u) => {
+                  if (u.id === lead?.assignedTo?.id) return false;
+                  if (lead?.collaborators?.some((c) => c.user.id === u.id)) return false;
+                  if (!peopleSearch.trim()) return true;
+                  const q = peopleSearch.toLowerCase();
+                  return `${u.firstName} ${u.lastName}`.toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
+                })
+                .map((u) => {
+                  const checked = selectedPeopleIds.includes(u.id);
+                  return (
+                    <label key={u.id} className="flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setSelectedPeopleIds((prev) =>
+                            e.target.checked ? [...prev, u.id] : prev.filter((x) => x !== u.id)
+                          );
+                        }}
+                        className="w-4 h-4 accent-blue-600 rounded"
+                      />
+                      <div className="w-7 h-7 bg-blue-100 text-blue-700 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0">
+                        {u.firstName.charAt(0)}{u.lastName?.charAt(0) || ''}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-gray-800 truncate">{u.firstName} {u.lastName}</p>
+                        {u.role && <p className="text-[11px] text-gray-400">{u.role.replace(/_/g, ' ')}</p>}
+                      </div>
+                    </label>
+                  );
+                })}
+            </div>
+            <div className="flex gap-3 mt-4">
+              <button
+                onClick={() => { setShowAddPeopleModal(false); setSelectedPeopleIds([]); }}
+                disabled={addingPeople}
+                className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleAddPeople}
+                disabled={addingPeople || selectedPeopleIds.length === 0}
+                className="flex-1 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {addingPeople ? 'Adding…' : `Add${selectedPeopleIds.length > 0 ? ` (${selectedPeopleIds.length})` : ''}`}
               </button>
             </div>
           </div>

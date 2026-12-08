@@ -51,16 +51,26 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   };
   const andConditions: any[] = [];
 
-  // Role-based data scoping
+  // Role-based data scoping (primary owner OR collaborator)
   if (user.role === 'ON_FIELD_TEAM') {
-    where.assignedToId = user.id;
+    andConditions.push({
+      OR: [
+        { assignedToId: user.id },
+        { collaborators: { some: { userId: user.id } } },
+      ],
+    });
   } else if (user.role === 'BACKEND_TEAM') {
     const teamMembers = await prisma.user.findMany({
       where: { managerId: user.id },
       select: { id: true },
     });
     const teamIds = [user.id, ...teamMembers.map((u) => u.id)];
-    where.assignedToId = { in: teamIds };
+    andConditions.push({
+      OR: [
+        { assignedToId: { in: teamIds } },
+        { collaborators: { some: { userId: { in: teamIds } } } },
+      ],
+    });
   }
   // ADMIN/SUPER_ADMIN see all — no extra filter
 
@@ -140,9 +150,11 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
         id: true, name: true, email: true, phone: true, company: true,
         source: true, status: true, leadScore: true, quoteNo: true, leadNumber: true,
         quoteValue: true, rfqDate: true, followUpDate: true, remarks: true,
+        assignedToId: true,
         assignedTo: { select: { firstName: true, lastName: true } },
         broughtBy: { select: { firstName: true, lastName: true } },
         linkedCustomer: { select: { id: true, companyName: true } },
+        collaborators: { select: { userId: true } },
         followUps: { select: { scheduledDate: true }, orderBy: { scheduledDate: 'desc' }, take: 1 },
         createdAt: true, updatedAt: true,
       },
@@ -156,8 +168,10 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     resolveQuoteValuesForLeads(leads.map((l) => l.id)),
     resolveFirstQuoteDatesForLeads(leadIdsMissingRfq),
   ]);
-  const enrichedLeads = leads.map(({ followUps, ...lead }) => ({
+  const enrichedLeads = leads.map(({ followUps, collaborators, ...lead }) => ({
     ...lead,
+    isCollaborator: lead.assignedToId !== user.id && collaborators.some((c) => c.userId === user.id),
+    collaboratorCount: collaborators.length,
     quoteValue: quoteValueMap.get(lead.id) ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
     rfqDate: lead.rfqDate ?? firstQuoteDateMap.get(lead.id) ?? null,
     followUpDate: lead.followUpDate ?? followUps[0]?.scheduledDate ?? null,

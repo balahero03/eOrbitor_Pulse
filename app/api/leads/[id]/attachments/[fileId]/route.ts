@@ -2,21 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { readStoredFile, fileResponseHeaders } from '@/lib/storage';
+import { isLeadInScope } from '@/lib/leadScope';
 
-async function getTeamIds(managerId: string): Promise<string[]> {
-  const team = await prisma.user.findMany({ where: { managerId }, select: { id: true } });
-  return [managerId, ...team.map((u) => u.id)];
-}
-
-async function inScope(user: AuthUser, assignedToId: string | null): Promise<boolean> {
-  if (['SUPER_ADMIN', 'ADMIN'].includes(user.role)) return true;
-  if (user.role === 'ON_FIELD_TEAM') return assignedToId === user.id;
-  if (user.role === 'BACKEND_TEAM') {
-    if (!assignedToId) return false;
-    const teamIds = await getTeamIds(user.id);
-    return teamIds.includes(assignedToId);
-  }
-  return false;
+async function inScope(user: AuthUser, leadId: string, assignedToId: string | null): Promise<boolean> {
+  return isLeadInScope(user, leadId, assignedToId);
 }
 
 export async function GET(
@@ -34,7 +23,7 @@ export async function GET(
     if (!lead || lead.deletedAt) {
       return NextResponse.json({ message: 'Lead not found' }, { status: 404 });
     }
-    if (!(await inScope(user, lead.assignedToId))) {
+    if (!(await inScope(user, id, lead.assignedToId))) {
       return NextResponse.json({ message: 'Access denied' }, { status: 403 });
     }
 

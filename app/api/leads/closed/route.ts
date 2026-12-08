@@ -40,15 +40,30 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
     status: { in: closedStatuses },
   };
 
-  // Role scoping
+  // Role scoping (primary owner OR collaborator)
+  let scopeFilter: any = undefined;
   if (user.role === 'ON_FIELD_TEAM') {
-    where.assignedToId = user.id;
+    scopeFilter = {
+      OR: [
+        { assignedToId: user.id },
+        { collaborators: { some: { userId: user.id } } },
+      ],
+    };
   } else if (user.role === 'BACKEND_TEAM') {
     const team = await prisma.user.findMany({
       where: { managerId: user.id },
       select: { id: true },
     });
-    where.assignedToId = { in: [user.id, ...team.map(u => u.id)] };
+    const teamIds = [user.id, ...team.map(u => u.id)];
+    scopeFilter = {
+      OR: [
+        { assignedToId: { in: teamIds } },
+        { collaborators: { some: { userId: { in: teamIds } } } },
+      ],
+    };
+  }
+  if (scopeFilter) {
+    where.AND = [scopeFilter];
   }
 
   if (search) {
@@ -85,7 +100,9 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
         quoteValue: true, quoteNo: true, leadNumber: true, source: true,
         closedAt: (true as any),
         closureReason: (true as any),
+        assignedToId: true,
         assignedTo: { select: { firstName: true, lastName: true } },
+        collaborators: { select: { userId: true } },
         createdAt: true, updatedAt: true,
       },
       orderBy: { updatedAt: 'desc' },
@@ -96,7 +113,7 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
       where: {
         deletedAt: null,
         status: { in: ['WON', 'LOST', 'DROPPED', 'ORDER'] },
-        ...(where.assignedToId ? { assignedToId: where.assignedToId } : {}),
+        ...(scopeFilter ? { AND: [scopeFilter] } : {}),
       },
       select: { id: true, status: true, quoteValue: true },
     }),
@@ -108,8 +125,9 @@ export const GET = withAuth(async (req: NextRequest, user: AuthUser) => {
   ]));
   const quoteValueMap = await resolveQuoteValuesForLeads(allLeadIds);
 
-  const enrichedLeads = leads.map((lead) => ({
+  const enrichedLeads = leads.map(({ collaborators, ...lead }) => ({
     ...lead,
+    isCollaborator: lead.assignedToId !== user.id && collaborators.some((c) => c.userId === user.id),
     quoteValue: quoteValueMap.get(lead.id) ?? (lead.quoteValue !== null && lead.quoteValue !== undefined ? Number(lead.quoteValue) : null),
   }));
 

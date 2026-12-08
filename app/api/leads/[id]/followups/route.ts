@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { withAuth, AuthUser } from '@/lib/middleware/auth';
 import { ForbiddenError } from '@/lib/errors';
 import { resolveQuoteValuesForLeads } from '@/lib/leadQuoteValue';
+import { isLeadInScope } from '@/lib/leadScope';
 
 
 // POST /api/leads/[id]/followups
@@ -35,15 +36,8 @@ export const POST = withAuth(async (
       return NextResponse.json({ message: 'Lead not found' }, { status: 404 });
     }
 
-    if (user.role === 'ON_FIELD_TEAM' && lead.assignedToId !== user.id) {
+    if (!(await isLeadInScope(user, leadId, lead.assignedToId))) {
       throw new ForbiddenError();
-    }
-    if (user.role === 'BACKEND_TEAM') {
-      const team = await prisma.user.findMany({ where: { managerId: user.id }, select: { id: true } });
-      const teamIds = [user.id, ...team.map((u) => u.id)];
-      if (!lead.assignedToId || !teamIds.includes(lead.assignedToId)) {
-        throw new ForbiddenError();
-      }
     }
 
     // Find or create a deal for this lead

@@ -187,14 +187,14 @@ function addLeadsBreakdownSheet(
   });
   sheet.columns = [
     { width: 16 }, { width: 28 }, { width: 24 }, { width: 18 },
-    { width: 14 }, { width: 16 }, { width: 14 }, { width: 18 },
-    { width: 14 }, { width: 14 },
+    { width: 16 }, { width: 22 }, { width: 14 }, { width: 16 },
+    { width: 14 }, { width: 18 }, { width: 14 }, { width: 14 },
   ];
 
-  bannerTitle(sheet, title, subtitle, 10);
+  bannerTitle(sheet, title, subtitle, 12);
 
   addKpiBlock(sheet, 'Leads Summary (Created, Success, Failure & Values)', [
-    { label: 'Total Leads Created', value: s.totalCreated ?? items.length },
+    { label: 'Total Leads', value: s.totalCreated ?? items.length },
     { label: 'Success (Won / Order)', value: s.successCount ?? 0 },
     { label: 'Failure (Lost / Dropped)', value: s.failureCount ?? 0 },
     { label: 'Active / In Progress', value: s.activeCount ?? 0 },
@@ -203,19 +203,21 @@ function addLeadsBreakdownSheet(
     { label: 'Success Value (Won)', value: s.successValue ?? 0, fmt: 'currency' },
     { label: 'Active Pipeline Value', value: s.activeValue ?? 0, fmt: 'currency' },
     { label: 'Failure Value (Lost / Dropped)', value: s.failureValue ?? 0, fmt: 'currency' },
-  ], 10);
+  ], 12);
 
   if (items.length > 0) {
     addTable(
       sheet,
       `All Leads (${items.length})`,
-      ['Lead #', 'Opportunity', 'Company', 'Owner', 'Source', 'Status', 'Outcome', 'Quote Value', 'Created Date', 'Closed Date'],
+      ['Lead #', 'Opportunity', 'Company', 'Owner', 'Role', 'Collaborators', 'Source', 'Status', 'Outcome', 'Quote Value', 'Created Date', 'Closed Date'],
       [
         ...items.map((l) => [
           l.leadNumber || '—',
           l.name,
           l.company,
           l.ownerName || '—',
+          l.roleOnLead || 'Owner',
+          Array.isArray(l.collaboratorNames) && l.collaboratorNames.length > 0 ? l.collaboratorNames.join(', ') : '—',
           l.source || '—',
           l.status,
           l.outcome,
@@ -230,6 +232,8 @@ function addLeadsBreakdownSheet(
           '',
           '',
           '',
+          '',
+          '',
           `${s.successCount ?? 0} Won / ${s.failureCount ?? 0} Failed`,
           Number(s.totalValue || 0),
           '',
@@ -237,10 +241,10 @@ function addLeadsBreakdownSheet(
         ],
       ],
       {
-        currencyCols: [7],
-        boldCols: [1, 7],
-        alignCenterCols: [8, 9],
-        statusCol: { index: 6, resolver: (v: string) => STATUS_STYLE[v] || null },
+        currencyCols: [9],
+        boldCols: [1, 9],
+        alignCenterCols: [10, 11],
+        statusCol: { index: 8, resolver: (v: string) => STATUS_STYLE[v] || null },
       },
     );
   }
